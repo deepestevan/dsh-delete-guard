@@ -58,10 +58,10 @@ slice endpoint that feeds a write.
 # from npm
 dsh plugin --profile web add dsh-delete-guard
 # or straight from the repository
-dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.0
+dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.1
 # or from a local tarball (when you have changed the source)
 pnpm pack --pack-destination ./temp/pack     # bump `version` first
-dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.0.tgz
+dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.1.tgz
 # then check that `file_trash` appears in the session; if not, restart dsh web
 ```
 
@@ -88,14 +88,14 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | **Wildcard targets** | `Remove-Item C:\tmp\*.log`, `del dist\*`: `file_trash` does not expand wildcards — list the entries, then pass explicit paths |
 | Dangerous paths | `C:\`, `\`, `C:\Windows`, `Program Files`, `..\..\`, Git Bash `~` and `/tmp` |
 | Erases with no delete verb | `[System.IO.File]::Delete(…)`, `Invoke-Expression "…"`, `cmd /c del`, `robocopy /MIR`, `find -delete` |
-| **Git working-tree operations** | `git clean -fd`, `git rm`, `git reset --hard`, `git checkout -- <path>`, `git restore <path>`: none of them names a delete verb, and the content is gone anyway |
+| **Git working-tree operations** | `git clean -fd`, `git rm`, `git reset --hard`, `git checkout -- <path>`, `git restore <path>`, `git worktree remove`, `git stash drop` / `stash clear`: none of them names a delete verb, and the content is gone anyway. Judged in program position only: the statement has to run `git` (`echo "git clean -fd"` passes), and the subcommand is the first word after the switches, so `git -C repo clean -fd` is refused too |
 | Permanent-erase tools | `shred`, `sdelete`, `srm`, `cipher /w`, `format X:`, `diskpart clean` (matched in program position only) |
 | **A command name spelled with backticks** | ``s`delete``, ``Clear-Recy`cleBin``, ``R`emove-I`tem``: in PowerShell a backtick is an escape, so the real name is judged |
 | Emptying the bin | `Clear-RecycleBin` (bare, `&`, child shell, `-EncodedCommand`), `SHEmptyRecycleBin`, driving bin items' shell verbs, deleting `$Recycle.Bin` contents |
 | Locations without a bin | UNC shares, mapped network drives (`S:` → a share), exFAT/FAT32 volumes, where "recycling" is a permanent erase |
 | Deletes inside scripts | shell / Python / Node inline bodies, and writing delete text into `.ps1`/`.sh`/`.bat`, where the shell verb table is exact. Writing `.py` / `.js` is not restricted |
 | **Reading a file and rewriting it in one command** | `(Get-Content $f) \| Set-Content $f`, `$c = Get-Content $f; Set-Content $f $c`, `cat f > f`, `::ReadAllText` → `::WriteAllText` — the new content comes from the only copy. `sed -i` passes only for a bounded `s///` script; `d` and whole-line patterns stay refused. The spelling that copies the **target** to `<name>.bak` / `.tmp` / `.new` first is allowed |
-| **Leaving a file empty** | `Clear-Content $f`, `Set-Content $f ''`, `truncate -s 0 $f`, a bare `> $f`, `cp /dev/null $f` — the old content is not saved anywhere; a one-step write that carries new content is unaffected |
+| **Leaving a file empty** | `Clear-Content $f`, `Set-Content $f ''`, `truncate -s 0 $f`, a bare `> $f`, `cp /dev/null $f`, `cat /dev/null > $f`, `printf '' > $f`, `echo -n > $f`, `type nul > $f` — the old content is not saved anywhere; a one-step write that carries new content is unaffected |
 | **A read folded into the write statement** | `Set-Content $f (Get-Content $f \| Select-Object -First 10)` — reads, truncates and writes back on one line |
 | **A shell invoked through a variable** | `$shellPath='…bash.exe'; & $shellPath -c "rm -rf …"` — the program is not a literal, so the body cannot be judged |
 | **An unchecked slice endpoint** | a command that both writes a file and slices with `$idx ± n` (`$l[0..($idx-2)]`, `-First ($i-1)`) where `$idx` was never checked for `$null`. PowerShell does not error: `0..($null-2)` *is* `0..-2` — the first line plus the last two |
@@ -193,7 +193,7 @@ it as a share. To keep the content, copy the item to a local NTFS volume first.
 | Moving something off a share (`Move-Item`, `robocopy /MOV`) | The content reaches the destination, but the share copy is unlinked for good and no bin record exists |
 | **A directory holding a name Windows cannot open** (trailing space or dot, usually left by WSL, an extractor or a sync client) | Win32 trims the trailing character when the name goes into a path, so the tree cannot be walked. The tool names the entry and the reason; renaming it so the name no longer ends with a space or dot makes the directory deletable |
 | **A directory a process is using** (its working directory, or an open file inside) | It can be deleted once that process exits. The tool says that is what happened, which is what you need to go and find the process |
-| **A Recycle Bin disabled by policy, or an item larger than the volume's bin quota** | Such a delete really erases the content, and the tool cannot prevent it. It checks whether this call produced a bin record and reports that there was none, instead of reporting a recycle |
+| **A Recycle Bin disabled by policy, or an item larger than the volume's bin quota** | Such a delete really erases the content, and the tool cannot prevent it. It checks that this call **added** a bin record and that the item that record points at is really in the bin (same name suffix, same kind); when either is missing it reports what happened instead of reporting a recycle |
 
 Covered shell tools: `pwsh`, `powershell`, `cmd`, `bash`, `sh`, `zsh`, `shell`,
 `terminal_send`, `terminal_write`.
@@ -204,11 +204,13 @@ Covered shell tools: `pwsh`, `powershell`, `cmd`, `bash`, `sh`, `zsh`, `shell`,
 node test/run-all.mjs
 ```
 
-235 cases across fourteen layers: command classification (51), overwrite guard (44),
+248 cases across fifteen layers: command classification (57), overwrite guard (44),
 rule holes (12), share staging (8), `file_trash` operand guard (20), host schema +
 hook wiring (14), host schema acceptance (5), live end-to-end against the real
 Recycle Bin (15, including a real `\\localhost\C$` path), failure diagnosis (7),
-cross-shell judgement (14), pre-filter consistency (5), escape shapes (32), argument shapes (8).
+recycle proof (7, against a hand-written fake bin: a record that was already there and a
+record with no item both fail), cross-shell judgement (14), pre-filter consistency (5),
+escape shapes (32), argument shapes (8).
 `test/` is not shipped in the tarball, so it
 must be green before packing; two layers load the host's own validators and report
 **skipped** (not failed) where no DSH install exists. The overwrite-guard layer pins both

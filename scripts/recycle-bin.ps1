@@ -19,9 +19,10 @@
   Paths whose volume has no bin at all (UNC shares, mapped network drives,
   exFAT/FAT32 volumes) are refused before the call: SHFileOperationW would
   erase them and return 0.
-  Success is reported only when this call's $I record for the path appears in
-  the bin on that volume. A path that vanished without a record is reported as
-  an erasure — "the path is gone" is what a permanent delete looks like too.
+  Success is reported only when a `$I` record that did not exist before the call appears for
+  that path **and** the `$R` item beside it exists with the same kind. A path that vanished
+  without a record is reported as an erasure — "the path is gone" is what a permanent delete
+  looks like too.
 #>
 
 Set-StrictMode -Version Latest
@@ -405,53 +406,92 @@ function ConvertTo-ComparablePath {
     return $Path.Replace('/', '\').TrimEnd('\').ToLowerInvariant()
 }
 
-function Find-RecycleRecord {
+function Get-BinRecordPaths {
     <#
-      The `$I` record that proves this path is in the bin, and what the search could see.
+      Every `$I` record in the bin of one volume, as a set of full paths.
 
-      A record older than `$SinceUtc` is skipped: the same path may have been deleted and
-      restored before, and that record would otherwise be read as this call's.
+      This is the "before" picture that the post-check compares against. It has to be taken
+      *before* the call: a record that already existed says nothing about this operation, and
+      the previous test used a two-second window to guess which records were new. The window
+      was a guess in both directions — a slow call or a record stamped earlier in the same
+      second could be read either way — while the set difference answers the same question
+      exactly, for the cost of one listing.
 
-      This is the proof the previous success test lacked. `SHFileOperationW` with
-      FOF_ALLOWUNDO preserves undo information *"if possible"*; with FOF_NOCONFIRMATION and
-      FOF_SILENT it silently erases instead when the volume has no store for the item (a
-      bin disabled by policy, or an item larger than the volume's bin quota) and still
-      returns 0. "The path is gone" is exactly what a permanent delete looks like — the
-      record is not.
+      One folder per SID: other users' folders (and SYSTEM's) are not readable, and that is
+      not a failure — the record for this call is written under the caller's own SID. If no
+      folder could be listed at all, the answer is `status = 'unreadable'` rather than an empty
+      set: "I could not look" must not come back as "there was nothing there".
+    #>
+    param([Parameter(Mandatory)][string] $Root)
 
-      Returns `{ status, record }`: `found`, `missing` (the bin was readable and holds no
-      new record for this path) or `unreadable` (no folder could be listed, so the answer
-      is unknown — which is reported differently from "erased", because it is).
+    $bin = Join-Path $Root '$Recycle.Bin'
+    if (-not (Test-Path -LiteralPath $bin)) {
+        return [pscustomobject]@{ status = 'unreadable'; records = $null }
+    }
+    try { $dirs = [System.IO.Directory]::GetDirectories($bin) } catch {
+        return [pscustomobject]@{ status = 'unreadable'; records = $null }
+    }
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $foldersRead = 0
+    foreach ($dir in $dirs) {
+        try { $records = [System.IO.Directory]::GetFiles($dir, '$I*') } catch { continue }
+        $foldersRead += 1
+        foreach ($record in $records) { [void]$set.Add($record) }
+    }
+    if ($foldersRead -eq 0) {
+        return [pscustomobject]@{ status = 'unreadable'; records = $null }
+    }
+    return [pscustomobject]@{ status = 'ok'; records = $set }
+}
+
+function Find-NewRecycleRecord {
+    <#
+      The `$I` record this call created, and whether the item it points at is really in the bin.
+
+      A record counts only when it was **not** in the set captured before the call and its
+      stored original path is this one. The paired `$R` entry must exist beside it, with the
+      same name suffix, and be the same kind of object as the deleted item: `SHFileOperationW`
+      writes the pair together, so a record without its item is not a recycle — and reporting
+      one as recoverable is exactly the failure this plugin exists to prevent.
+
+      Returns `{ status, record }`: `found`, `missing` (the bin was readable and holds no new
+      record for this path), `unpaired` (a record appeared but the item is not there) or
+      `unreadable` (a listing could not be taken, so the answer is unknown).
     #>
     param(
         [Parameter(Mandatory)][string] $Root,
         [Parameter(Mandatory)][string] $Path,
-        [Parameter(Mandatory)][datetime] $SinceUtc
+        [Parameter(Mandatory)] $Before,
+        [Parameter(Mandatory)][bool] $WantDirectory
     )
-    $bin = Join-Path $Root '$Recycle.Bin'
-    if (-not (Test-Path -LiteralPath $bin)) { return [pscustomobject]@{ status = 'unreadable'; record = $null } }
+
+    if ($Before.status -ne 'ok') { return [pscustomobject]@{ status = 'unreadable'; record = $null } }
+    $after = Get-BinRecordPaths -Root $Root
+    if ($after.status -ne 'ok') { return [pscustomobject]@{ status = 'unreadable'; record = $null } }
+
     $wanted = ConvertTo-ComparablePath -Path $Path
-    try { $dirs = [System.IO.Directory]::GetDirectories($bin) } catch { $dirs = @() }
-    $foldersRead = 0
-    foreach ($dir in $dirs) {
-        # One folder per SID. Other users' folders (and SYSTEM's) are not readable, and
-        # that is not a failure: the record for this call is written under the caller's
-        # own SID. An unreadable folder is skipped, not fatal — letting it throw made the
-        # whole request answer with an error after the item had already been recycled.
-        try { $records = [System.IO.Directory]::GetFiles($dir, '$I*') } catch { continue }
-        $foldersRead += 1
-        foreach ($record in $records) {
-            try {
-                if ([System.IO.File]::GetLastWriteTimeUtc($record) -lt $SinceUtc) { continue }
-            } catch { continue }
-            $target = Get-RecycleRecordTarget -RecordPath $record
-            if ($null -eq $target -or $target.Length -eq 0) { continue }
-            if ((ConvertTo-ComparablePath -Path $target) -eq $wanted) {
-                return [pscustomobject]@{ status = 'found'; record = $record }
-            }
-        }
+    $unpaired = $null
+    foreach ($record in $after.records) {
+        if ($Before.records.Contains($record)) { continue }
+        $target = Get-RecycleRecordTarget -RecordPath $record
+        if ($null -eq $target -or $target.Length -eq 0) { continue }
+        if ((ConvertTo-ComparablePath -Path $target) -ne $wanted) { continue }
+
+        $dir = [System.IO.Path]::GetDirectoryName($record)
+        $leaf = [System.IO.Path]::GetFileName($record)
+        $itemPath = Join-Path $dir ('$R' + $leaf.Substring(2))
+        $itemIsDir = $false
+        $itemIsFile = $false
+        try { $itemIsDir = [System.IO.Directory]::Exists($itemPath) } catch { $itemIsDir = $false }
+        try { $itemIsFile = [System.IO.File]::Exists($itemPath) } catch { $itemIsFile = $false }
+        # The type is not decoration: a directory recycled as an empty file of the same name
+        # would restore to a zero-byte file, which is a delete dressed as a success.
+        $matchesKind = if ($WantDirectory) { $itemIsDir } else { $itemIsFile }
+        if (-not $matchesKind) { $unpaired = $record; continue }
+
+        return [pscustomobject]@{ status = 'found'; record = $record }
     }
-    if ($foldersRead -eq 0) { return [pscustomobject]@{ status = 'unreadable'; record = $null } }
+    if ($null -ne $unpaired) { return [pscustomobject]@{ status = 'unpaired'; record = $unpaired } }
     return [pscustomobject]@{ status = 'missing'; record = $null }
 }
 
@@ -473,10 +513,13 @@ function Invoke-RecycleOne {
     if ($null -ne $refusal) { return $refusal }
 
     $root = Get-DriveRoot -Path $Path
-    # Records written from here on belong to this operation. Two seconds of slack absorbs
-    # the file-time granularity of the volume; a fresh record for the same path from an
-    # earlier delete is older than that by definition.
-    $since = [datetime]::UtcNow.AddSeconds(-2)
+    # Two things are captured before the call, because neither can be recovered after it:
+    # whether the item was a directory (the `$R` entry must be the same kind), and which `$I`
+    # records already existed. The proof afterwards is that a *new* record appeared for this
+    # path; a record that was already there says nothing about this call.
+    $wasDirectory = $false
+    try { $wasDirectory = Test-Path -LiteralPath $Path -PathType Container } catch { $wasDirectory = $false }
+    $before = Get-BinRecordPaths -Root $root
 
     $op = New-Object SHFILEOPSTRUCTW
     $op.wFunc  = [RecycleBinNative]::FO_DELETE
@@ -501,9 +544,12 @@ function Invoke-RecycleOne {
     if (Test-Path -LiteralPath $Path) { return 'The path still exists after the recycle operation.' }
     # …and that it left *into the bin*. A missing record means the shell erased it: report
     # that as a failure, because "the path is gone" is what a permanent delete looks like too.
-    $proof = Find-RecycleRecord -Root $root -Path $Path -SinceUtc $since
+    $proof = Find-NewRecycleRecord -Root $root -Path $Path -Before $before -WantDirectory $wasDirectory
     if ($proof.status -eq 'missing') {
         return 'The shell reported success and the path is gone, but no Recycle Bin record for it appeared on that volume, so the item was erased permanently rather than recycled. Restoring it is no longer possible; say so instead of reporting a recycle.'
+    }
+    if ($proof.status -eq 'unpaired') {
+        return 'The shell reported success and the path is gone, and a Recycle Bin record for it was written — but the item that record points at is not in the bin, so there is nothing to restore. Check the Recycle Bin for that drive before reporting a recycle.'
     }
     if ($proof.status -eq 'unreadable') {
         return 'The shell reported success and the path is gone, but the Recycle Bin records on that volume could not be read, so whether the item is recoverable is unknown. Do not report it as recycled; check the Recycle Bin for that drive.'

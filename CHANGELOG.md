@@ -3,6 +3,53 @@
 All notable changes to this plugin, newest first. A version's date is the day its package was
 packed, local time (UTC+8).
 
+## [2.5.1] — 2026-11-28
+
+**Where the rules look, and what proves a recycle.** The git rule now reads the subcommand
+instead of finding the word anywhere in the line, so quoting a git command is no longer
+refused as running it. Three shapes that discard content no longer have to be spotted by
+hand. `file_trash` proves its result harder: a new Recycle Bin record **and** the item that
+record points at. Nothing needs reconfiguring.
+
+### Refusals that were about a quoted word
+
+| Shape | Was | Now |
+| --- | --- | --- |
+| `echo "git clean -fd"`, `Set-Content guide.md 'Use git clean -fd …'`, `Write-Output 'git rm x'` | refused as the delete they quote — writing the documentation for the rule tripped it | allowed; the statement has to run `git` |
+| `git commit -m "… _archive/m10-comment-restore-backup-….md"` | refused as `git restore` — the word came from a file name inside the message | allowed; the subcommand is `commit` |
+| `"git rm 退出码 $LASTEXITCODE"` (a line that prints text) | refused as `git rm` | allowed |
+| `git -C repo clean -fd` | refused — right answer, wrong reason (`repo` read as the subcommand) | refused as `clean -fd` |
+| `cat <<'END-OF-TEXT' … END-OF-TEXT` | the body was read as commands — the delimiter's hyphen kept the marker from being recognised | the body is data, whatever the delimiter is called |
+| `if ($c) { $p='C:\Windows\a.txt' } else { $p='b.txt' }; Remove-Item $p` | redirected to `b.txt` — the branch that had not run | refused; which branch ran is not in the text, so no target is named |
+
+### Refused now: content that exists only there
+
+| Shape | Was | Now |
+| --- | --- | --- |
+| `git worktree remove [--force] <dir>` | allowed — deletes a whole checkout, uncommitted files included | refused, with the steps that keep it (`git worktree list`, `file_trash`, `git worktree prune`) |
+| `git stash drop`, `git stash clear` | allowed | refused, with `git stash show -p stash@{0} > stash.patch` first |
+| `cat /dev/null > f`, `printf '' > f`, `echo -n > f`, `type nul > f` | allowed — nothing is read, so no other rule fired | refused (`blockEmptyWrites`): a write whose output is provably empty only truncates |
+
+### What `file_trash` now proves
+
+| Check | Was | Now |
+| --- | --- | --- |
+| The record | this volume's bin held a record for the path, stamped within the last two seconds | the bin is listed before the call and must gain a record that was not there — the fixed window is gone |
+| The item | not checked | the paired `$R` entry must exist and be the same kind of object as the deleted one (file or directory) |
+| A record without its item | reported as recycled | reported as a failure: there is nothing to restore |
+
+### Configuration
+
+`cordis.patch.yml` now lists `blockInPlaceRewrite`, `blockUncheckedSliceWrite` and
+`blockEmptyWrites` (all `true`). `blockTruncatingWrites` is still the older key: when it is
+set and those three are not, it decides all three.
+
+Tests 235 → 248 (a new layer covers the two proof failures a real volume cannot produce).
+On the 6,000-command sample the refusal count is unchanged at 44 — that sample predates every
+shape this version changes. Over the 105,631 commands recorded in this machine's sessions,
+2.5.0 refused two that 2.5.1 allows (both in the first table above), and 2.5.1 refuses one
+that 2.5.0 allowed (`git worktree remove`).
+
 ## [2.5.0] — 2026-11-28
 
 **A pass over where each rule looks.** The guard now judges a construct where it sits — in the

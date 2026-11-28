@@ -678,4 +678,89 @@ test('a piped script write is still caught', () => {
   assert.equal(v.kind, 'script');
 });
 
+// --- git: the subcommand decides, not a word anywhere in the text ------------
+//
+// 2.4.5 matched `\bgit\b…` over the whole statement, so *quoting* a git command convicted the
+// statement that quoted it. Measured 2026-11-28: writing the documentation for the rule was
+// refused as the delete the documentation described.
+
+test('quoting a git command is not running it', () => {
+  for (const cmd of [
+    "Write-Output 'git clean -fd'",
+    "Set-Content guide.md 'Use git clean -fd to remove them'",
+    'echo "[git clean -fd] is refused"',
+    'git commit -m "document that git clean -fd is refused"',
+    'git log --grep "clean -fd"',
+    'Select-String -Path README.md -Pattern "git rm"',
+    // The message handed over on stdin is data too, and it used to be split into statements:
+    // the here-doc delimiter's hyphen kept the marker from being recognised at all.
+    "git commit -F - <<'END-OF-TEXT'\nfix: say that git clean -fd is refused\nEND-OF-TEXT",
+  ]) {
+    assertAllow(cmd);
+  }
+});
+
+test('the same commands are still refused when they really run', () => {
+  for (const cmd of [
+    'git clean -fd',
+    'git clean -fdx',
+    'git clean --force',
+    'git rm x.txt',
+    'git reset --hard',
+    'git checkout -- f.txt',
+    'git checkout .',
+    'git restore f.txt',
+  ]) {
+    assertDeny(cmd);
+  }
+});
+
+test('the subcommand is found behind global switches and launchers', () => {
+  // git resolves its subcommand as the first argument that is not a switch or a switch's
+  // value. Reading the first word instead would call `repo` the subcommand.
+  assertDeny('git -C repo clean -fd');
+  assertDeny('git -c core.autocrlf=false rm x.txt');
+  assertDeny('git --git-dir=.git reset --hard');
+  assertDeny('cmd /c git clean -fd');
+  // …and the harmless spellings stay harmless through the same path.
+  assertAllow('git -C repo status');
+  assertAllow('git -c core.pager=cat log --oneline -5');
+});
+
+test('the subcommands that discard a whole checkout or stash are refused', () => {
+  assertDeny('git worktree remove --force C:\\ws\\branch');
+  assertDeny('git worktree remove C:\\ws\\branch');
+  assertDeny('git stash drop');
+  assertDeny('git stash clear');
+  // Listing and adding a worktree touches no content that exists only there.
+  assertAllow('git worktree list');
+  assertAllow('git worktree add ../wt branch');
+  assertAllow('git worktree prune');
+  assertAllow('git stash list');
+  assertAllow('git stash push -m wip');
+  assertAllow('git stash show -p stash@{0}');
+});
+
+test('a delete operand bound on two branches is refused, not guessed', () => {
+  // Measured 2026-11-28: the else-branch value was resolved as the target, so the refusal
+  // named `b.txt` — the file the branch takes when the condition is false.
+  const branch = "if ($c) { $p='C:\\Windows\\a.txt' } else { $p='b.txt' }\nRemove-Item $p";
+  const v = classifyCommand(branch, PWSH);
+  assert.equal(v.action, 'deny');
+  assert.equal(v.kind, 'opaque');
+
+  // A loop body is the same ambiguity: which iteration ran decides the value.
+  const loop = "foreach ($n in 1..2) { if ($n -eq 1) { $p='a.txt' } else { $p='b.txt' } }\nRemove-Item $p";
+  assert.equal(classifyCommand(loop, PWSH).kind, 'opaque');
+});
+
+test('a sequential rebinding is linear, so it keeps resolving', () => {
+  // The statements run in order: the assignment before the delete is the one in force.
+  assertDeny('$p=\'a.txt\'; $p=\'C:\\Windows\\x.txt\'; Remove-Item $p', 'forbidden-target');
+  assertRewrite('$p=\'a.txt\'; $p=\'b.txt\'; Remove-Item $p', ['b.txt']);
+  // …and a loop over a literal array still names every file it deletes.
+  assertRewrite("foreach ($f in @('a.txt','b.txt')) { Remove-Item $f }", ['a.txt', 'b.txt']);
+});
+
+
 

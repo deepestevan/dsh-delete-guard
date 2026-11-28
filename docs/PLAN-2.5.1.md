@@ -112,3 +112,54 @@
 4. P1-4（分支歧义）。
 5. P2-1（零输出写入）、P3-1（配置键）。
 6. P2-2 视维护者意见。
+
+## 6. 实施结果（2026-11-28 完成）
+
+六项全部落地，P2-2 未做（理由见 6.3）。测试 235 → **248**，全绿。
+
+### 6.1 做了什么
+
+| 项 | 落点 | 关键实现 |
+| --- | --- | --- |
+| P1-1 | `guard.js` `walkPrograms` / `gitDestroys`，`shell-text.js` | 把原来写在 `wipeProgramIn` 里的 launcher 走查抽成通用 `walkPrograms(statement, visit)`，wipe 与 git 两条规则共用同一套程序位置解析（`cmd /c`、`Start-Process`、shell `-c`、`Invoke-Item`）。`gitDestroys` 再按 git 自己的文法取子命令（跳过全局开关及其值），所以引号里的字样与消息正文都不再命中。`maskHereDocs` 分隔符放开到 `[-\w]+` |
+| P1-2 | `guard.js` `gitDestroys`，`index.js` 预筛选 | `git worktree remove`、`git stash drop` / `clear` 拒绝；`MAY_TOUCH_FILES` 的 git 分支加 `worktree`、`stash`（不加则钩子先返回，规则永不执行） |
+| P1-3 | `scripts/recycle-bin.ps1` | 新增 `Get-BinRecordPaths`（调用前记录该卷全部 `$I`）；`Find-NewRecycleRecord` 要求**新增**记录、原路径匹配、配对 `$R` 存在且与删除前类型一致；`UtcNow.AddSeconds(-2)` 窗口删除 |
+| P1-4 | `guard.js` `branchedLiterals` + `resolveDeleteOperand` | 同一变量赋值多于一次、且至少一次在花括号块内 → 该变量不再解析为字面量，删除操作数退回 `opaque`。顶层顺序重绑仍按语句索引解析 |
+| P2-1 | `rewrite-guard.js` `ZERO_OUTPUT_WRITE` | 四条字面形态（`cat /dev/null >`、`printf '' >`、`echo -n >`、`type nul >`），锚在语句开头且必须到截断重定向；`>>` 与带内容的写法不匹配 |
+| P3-1 | `cordis.patch.yml` | 补三个新键，留一行说明兼容键 |
+
+顺带修掉一个会在分类器里抛异常的旧缺陷：`VOLUME_WIPE_ARGS[name]` 对 `constructor` / `toString`
+这类程序名会取到 `Object.prototype` 上的函数，随后 `.test` 抛 TypeError。现在用 `Object.hasOwn`。
+
+### 6.2 测量
+
+**6,000 条固定样本（`temp/cmd-sample.json`）**：deny 44 → 44，free 0，new 0，relabel 0。
+不是回归，是样本口径问题：该样本取自 2026-11-25 前后，**不含**本轮改动涉及的任何形态
+（引号里的 git 命令、`git worktree`、零输出写、分支内赋值）。
+
+**本机会话命令（`temp/all-commands.json`，105,631 条 / 6,068 个会话，从 v4 日志解帧抽取）**：
+
+| 类 | 数量 | 内容 |
+| --- | --- | --- |
+| 2.5.0 拒、2.5.1 放 | 4 次（2 条命令） | ①`git commit -m "… m10-comment-restore-backup-…"`：消息里的文件名含 `restore`，被当成 `git restore`；②`"git rm 退出码 $LASTEXITCODE"`：一行打印文本被当成 `git rm`。两条都是 P1-1 那一类误拦的真实实例 |
+| 2.5.0 放、2.5.1 拒 | 2 次（1 条命令） | `git worktree remove temp\wt-245b --force`：P1-2 的新规则，正是这一轮自己用的版本对比工作流 |
+| 改标签 | 0 | — |
+
+抽取脚本 `temp/extract-commands.mjs`（只读；`data.arguments` 是 JSON 文本，不是对象，写错会静默取到 0 条），
+比对脚本 `temp/probe-251-diff.mjs`（固定样本）与 `temp/probe-251-corpus.mjs`（会话命令），
+基线来自 `git worktree add temp/wt-250 v2.5.0`。
+
+### 6.3 P2-2（UNC 删前复检）不做的理由
+
+暂存流程已经是「复制 → 对照原件校验 → 回收副本 → 删原件」，第二次走查只能覆盖「校验之后、
+删原件之前」那一小段窗口（回收副本那一次 shell 调用，几十毫秒），代价是整棵树再走一遍。
+窗口内新增源文件确实会被永久删掉，但那是几百毫秒的并发写；用 O(树大小) 的第二次走查换它，
+与 `SECURITY.md` 里「不按内容哈希」的取舍不一致。留作已知窗口，不在本版处理。
+
+### 6.4 未做 / 留待下一版
+
+- `rewrite-guard.js` 的 `collectLiterals` 仍按语句索引取值，P1-4 的分支判定只作用于删除操作数。
+  读改写规则的两侧通常用同一个变量名（`var:` 键直接匹配），所以那条路径没有同等风险；
+  真出现「分支里给变量绑不同字面量、再读改写」的实测误判，再把这套判定搬过去。
+- `git switch --discard-changes` 未覆盖（同族但未在样本与 review 中出现）。
+

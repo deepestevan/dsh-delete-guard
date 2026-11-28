@@ -15,8 +15,9 @@ command line.
 - An agent deleting files the user still needs — the ordinary failure mode. Every
   recognised delete is refused and redirected to `file_trash`
   (`SHFileOperationW(FOF_ALLOWUNDO)`), so the item is recoverable from Explorer.
-  A recycle is reported only after this call's `$I` record for the path appears in the
-  bin on that volume; a path that vanished without one is reported as an erasure, because
+  A recycle is reported only after the bin on that volume gains an `$I` record that was not
+  there before the call, for that path, with its paired `$R` item present and of the same kind
+  (file or directory). A path that vanished without one is reported as an erasure, because
   "the path is gone" is also what a permanent delete looks like.
 - Volumes whose file system has no bin at all (exFAT/FAT32), UNC shares, and **mapped
   network drives**: refused before the shell is called, because `SHFileOperationW` erases
@@ -40,16 +41,19 @@ command line.
   overwrites that same file (`Get-Content f … | Set-Content f`, `sed -i f`,
   `cat f > f`), a command that slices with an unchecked `$null`-able endpoint
   and then writes the result, and a command that provably leaves a file **empty**
-  (`Clear-Content`, `Set-Content f ''`, `truncate -s 0 f`, a bare `>`). All are
+  (`Clear-Content`, `Set-Content f ''`, `truncate -s 0 f`, a bare `>`, `cat /dev/null > f`,
+  `printf '' > f`, `echo -n > f`, `type nul > f`). All are
   refused, and the refusal names the copy-then-verify recipe that makes the write
   undoable. This is the one class where routing to the bin cannot help: on a UNC share
   there is no bin (`scripts/recycle-bin.ps1` refuses it), so prevention is the whole
   remedy. Record:
   [docs/archive/incidents/2026-11-14-full-file-rewrite-truncation.md](https://github.com/deepestevan/dsh-delete-guard/blob/main/docs/archive/incidents/2026-11-14-full-file-rewrite-truncation.md).
 - **Working-tree content that git discards without a delete verb**: `git clean`,
-  `git rm`, `git reset --hard`, `git checkout -- <path>` and `git restore <path>` are
-  refused; `git clean -n`, `git checkout <branch>`, `git restore --staged` and
-  `git rm --cached` stay allowed.
+  `git rm`, `git reset --hard`, `git checkout -- <path>`, `git restore <path>`,
+  `git worktree remove` and `git stash drop` / `stash clear` are refused; `git clean -n`,
+  `git checkout <branch>`, `git restore --staged`, `git rm --cached`, `git worktree list` /
+  `add` stay allowed. The subcommand is resolved in program position — the way git resolves
+  it, past the global switches — so quoting such a command does not run it and is allowed.
 
 ## Out of scope (by design, and verified as limits)
 

@@ -55,10 +55,10 @@ Git Bash の `/c/...` パス、ごみ箱を空にするあらゆる書き方に�
 # npm から導入
 dsh plugin --profile web add dsh-delete-guard
 # またはリポジトリから直接
-dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.0
+dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.1
 # またはローカルの tarball から（ソースを変更したとき）
 pnpm pack --pack-destination ./temp/pack     # 先に package.json の version を上げる
-dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.0.tgz
+dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.1.tgz
 # 導入後にセッションへ file_trash が現れたか確認し、無ければ dsh web を再起動する
 ```
 
@@ -85,14 +85,14 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | **ワイルドカード指定** | `Remove-Item C:\tmp\*.log`、`del dist\*`：`file_trash` はワイルドカードを展開しません。項目を列挙してから明示パスを渡してください |
 | 危険なパス | `C:\`、`\`、`C:\Windows`、`Program Files`、`..\..\`、Git Bash の `~` と `/tmp` |
 | 削除動詞を伴わない消去 | `[System.IO.File]::Delete(…)`、`Invoke-Expression "…"`、`cmd /c del`、`robocopy /MIR`、`find -delete` |
-| **git の作業ツリー操作** | `git clean -fd`、`git rm`、`git reset --hard`、`git checkout -- <path>`、`git restore <path>`：どれも削除動詞を持ちませんが、内容は失われます |
+| **git の作業ツリー操作** | `git clean -fd`、`git rm`、`git reset --hard`、`git checkout -- <path>`、`git restore <path>`、`git worktree remove`、`git stash drop` / `stash clear`：どれも削除動詞を持ちませんが、内容は失われます。プログラム位置でのみ判定します——文が本当に `git` を実行しているときだけ拒否し（`echo "git clean -fd"` は通過）、サブコマンドはスイッチの後の最初の語なので `git -C repo clean -fd` も拒否します |
 | 完全消去ツール | `shred`、`sdelete`、`srm`、`cipher /w`、`format X:`、`diskpart clean`（プログラム位置のみで判定） |
 | **バッククォートで綴ったコマンド名** | ``s`delete``、``Clear-Recy`cleBin``、``R`emove-I`tem``：PowerShell のバッククォートはエスケープなので、実際の名前で判定します |
 | ごみ箱の空化 | `Clear-RecycleBin`（素の形・`&`・子シェル・`-EncodedCommand`）、`SHEmptyRecycleBin`、ごみ箱項目のシェル動詞、`$Recycle.Bin` 配下の直接削除 |
 | ごみ箱が無い場所 | UNC 共有、マップされたネットワークドライブ（`S:` → 共有）、exFAT/FAT32 ボリューム（そこで「ごみ箱へ」は完全消去と同じ） |
 | スクリプト内の削除 | シェル / Python / Node のインライン本体、および削除語を含むテキストの `.ps1`/`.sh`/`.bat` への書き込み（シェル動詞表はここでは正確）。`.py`/`.js` への書き込みは制限しません |
 | **同一ファイルの読み書き** | `(Get-Content $f) \| Set-Content $f`、`$c = Get-Content $f; Set-Content $f $c`、`cat f > f`、`::ReadAllText` → `::WriteAllText`——新しい内容は唯一のコピーから作られます。`sed -i` は有界な `s///` のみ許可し、`d` と行全体のパターンは拒否。**元ファイル**を `<name>.bak` / `.tmp` / `.new` に先にコピーする書き方は許可 |
-| **ファイルを空にする** | `Clear-Content $f`、`Set-Content $f ''`、`truncate -s 0 $f`、裸の `> $f`、`cp /dev/null $f`——古い内容の控えが残りません。新しい内容を持つ一括書き込みは対象外 |
+| **ファイルを空にする** | `Clear-Content $f`、`Set-Content $f ''`、`truncate -s 0 $f`、裸の `> $f`、`cp /dev/null $f`、`cat /dev/null > $f`、`printf '' > $f`、`echo -n > $f`、`type nul > $f`——古い内容の控えが残りません。新しい内容を持つ一括書き込みは対象外 |
 | **書き込み文に折り込まれた読み取り** | `Set-Content $f (Get-Content $f \| Select-Object -First 10)`——1 行で読み・切り詰め・書き戻し |
 | **変数経由のシェル呼び出し** | `$shellPath='…bash.exe'; & $shellPath -c "rm -rf …"`——プログラム名がリテラルでなく、本体を判定できない |
 | **未検査のスライス端点** | 同一コマンド内でファイルを書き、かつ `$idx ± n` を端点に使う（`$l[0..($idx-2)]`、`-First ($i-1)`）。`$idx` は `$null` 検査済みでない。PowerShell はエラーにせず、`0..($null-2)` は `0..-2`（先頭行 + 末尾 2 行）になる |
@@ -184,7 +184,7 @@ UNC ではありませんが、ブリッジはドライブ種別で判定して�
 | 共有上のものを `Move-Item` / `robocopy /MOV` で移動 | 内容は移動先に残るが、共有側は完全に unlink され、ごみ箱の記録も残らない |
 | **Windows が開けない名前を含むディレクトリ**（末尾が空白またはピリオド。WSL・解凍ツール・同期クライアントが残す） | Win32 はパスに書くとき末尾の文字を切り落とすため、ツリーを走査できない。どの項目がなぜ駄目かは伝える。末尾が空白・ピリオドでなくなるよう改名すれば削除できる |
 | **プロセスが使用中のディレクトリ**（作業ディレクトリに設定されている、または中のファイルが開かれている） | そのプロセスが終了すれば削除できる。使用中であることは伝えるので、原因を探す手がかりになる |
-| **ポリシーでごみ箱が無効、または項目がボリュームのごみ箱上限を超える** | その削除は実際に内容を消し、ツールには防げません。今回の削除でごみ箱レコードができたかを確認し、無ければ「ごみ箱へ移動」ではなく実際の結果を報告します |
+| **ポリシーでごみ箱が無効、または項目がボリュームのごみ箱上限を超える** | その削除は実際に内容を消し、ツールには防げません。今回の削除でごみ箱レコードが**新たに**増えたか、そのレコードが指す項目が実際にごみ箱にあるか（名前の対応と種類の一致）を確認し、どちらか欠ければ「ごみ箱へ移動」ではなく実際の結果を報告します |
 
 対象のシェルツール名：`pwsh`、`powershell`、`cmd`、`bash`、`sh`、`zsh`、`shell`、
 `terminal_send`、`terminal_write`。判定は文の命令語・呼び出しの形・プログラム位置で行い、行内に語が現れたかどうかでは見ません。
@@ -195,9 +195,10 @@ UNC ではありませんが、ブリッジはドライブ種別で判定して�
 node test/run-all.mjs
 ```
 
-14 層・235 ケース：コマンド分類（51）、上書きガード（44）、規則の穴（12）、共有ステージング（8）、
+15 層・248 ケース：コマンド分類（57）、上書きガード（44）、規則の穴（12）、共有ステージング（8）、
 `file_trash` オペランドガード（20）、ホストのスキーマとフック配線（14）、ホストのスキーマ受理（5）、
 実ごみ箱に対するエンドツーエンド（15、実 `\\localhost\C$` パスを含む）、失敗診断（7）、
+ごみ箱の証明（7、手書きの偽ごみ箱：既にあったレコードと項目の無いレコードはどちらも失敗）、
 シェル横断の判定（14）、事前フィルタの一貫性（5）、回避形態（32）、引数の形状（8）。`test/` は tarball に
 含まれないので、パック前に緑である必要があります。うち 2 層はホスト自身の検証器を読み込むため、
 DSH のインストールが無い環境では失敗ではなく**スキップ**として報告されます。

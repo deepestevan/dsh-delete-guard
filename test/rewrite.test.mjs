@@ -239,6 +239,12 @@ test('a write that leaves the file empty is refused', () => {
     ': > notes.md',
     '> notes.md',
     'cp /dev/null notes.md',
+    // A redirect from a command whose output is provably empty. All four were allowed until
+    // 2026-11-28; the write carries nothing, so only the truncation can destroy anything.
+    'cat /dev/null > notes.md',
+    "printf '' > notes.md",
+    'echo -n > notes.md',
+    'type nul > notes.md',
   ]) {
     assertDeny(cmd, 'empty-write');
   }
@@ -247,6 +253,10 @@ test('a write that leaves the file empty is refused', () => {
     'echo hi > notes.md',
     'Add-Content -LiteralPath notes.md -Value ""',
     'New-Item -ItemType File -Path notes.md',
+    // A command that *has* output is not covered, whatever it is: `cat` reads a file here.
+    'cat notes.md > copy.md',
+    'echo hi >> notes.md',
+    'cat /dev/null',
   ]) {
     assertAllow(cmd);
   }

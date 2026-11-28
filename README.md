@@ -49,10 +49,10 @@ agent 删掉文件的原因通常很平常：记错路径、抄错一个字符�
 # 从 npm 安装
 dsh plugin --profile web add dsh-delete-guard
 # 或直接从仓库安装（npm 不可用时）
-dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.0
+dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.1
 # 或者从本地 tarball（改过源码时用这条）
 pnpm pack --pack-destination ./temp/pack     # 先升 package.json 的 version
-dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.0.tgz
+dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.1.tgz
 # 装完确认会话里已经出现 file_trash 工具；没有就重启 dsh web
 ```
 
@@ -80,14 +80,14 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | **通配符目标** | `Remove-Item C:\tmp\*.log`、`del dist\*`：`file_trash` 不展开通配符，先把条目列出来，再给显式路径 |
 | 危险路径 | `C:\`、`\`、`C:\Windows`、`Program Files`、`..\..\`、Git Bash 的 `~` / `/tmp` |
 | 无删除动词的擦除 | `[System.IO.File]::Delete(…)`、`Invoke-Expression "…"`、`cmd /c del`、`robocopy /MIR`、`find -delete` |
-| **git 的工作区操作** | `git clean -fd`、`git rm`、`git reset --hard`、`git checkout -- <path>`、`git restore <path>`：都不是删除动词，工作区内容却就此消失 |
+| **git 的工作区操作** | `git clean -fd`、`git rm`、`git reset --hard`、`git checkout -- <path>`、`git restore <path>`、`git worktree remove`、`git stash drop` / `stash clear`：都不是删除动词，工作区内容却就此消失。只按程序位置判定：语句真的在跑 `git` 才拒（`echo "git clean -fd"` 放行），子命令取开关之后的第一个字（`git -C repo clean -fd` 同样拒） |
 | 永久擦除工具 | `shred`、`sdelete`、`srm`、`cipher /w`、`format X:`、`diskpart clean`（只按程序位置判定） |
 | **用反引号拼出的命令名** | ``s`delete``、``Clear-Recy`cleBin``、``R`emove-I`tem``：反引号在 PowerShell 里是转义，按真名判定 |
 | 清空回收站 | `Clear-RecycleBin`（含 `&`、子壳、`-EncodedCommand` 形态）、`SHEmptyRecycleBin`、对回收站条目驱动 shell 动词、直接删 `$Recycle.Bin` 内容 |
 | 没有回收站的位置 | UNC 共享、映射网络驱动器（`S:` → 共享）、exFAT/FAT32 卷（在那里"回收"等于永久擦除） |
 | 脚本内删除 | 内联 shell / Python / Node 体里的删除动词与擦除调用；把含删除的文本写进 `.ps1`/`.sh`/`.bat`（shell 动词表对它们精确）。写 `.py`/`.js` 不受限 |
 | **读改写同一个文件** | `(Get-Content $f) \| Set-Content $f`、`$c = Get-Content $f; Set-Content $f $c`、`cat $f > $f`、`::ReadAllText` → `::WriteAllText`——新内容来自唯一的副本。`sed -i` 只放行有界的 `s///`，`d` 与整行模式仍拒。先**把原文件**复制到 `<name>.bak` / `.tmp` / `.new` 再写回的放行；把**新内容**写进临时文件再覆盖回原件的除外——那一步没有留下旧内容 |
-| **把文件写成空** | `Clear-Content $f`、`Set-Content $f ''`、`truncate -s 0 $f`、裸 `> $f`、`cp /dev/null $f`——旧内容没留副本；带新内容的一次性写不受影响 |
+| **把文件写成空** | `Clear-Content $f`、`Set-Content $f ''`、`truncate -s 0 $f`、裸 `> $f`、`cp /dev/null $f`、`cat /dev/null > $f`、`printf '' > $f`、`echo -n > $f`、`type nul > $f`——旧内容没留副本；带新内容的一次性写不受影响 |
 | **未断言的切片端点** | 同一命令里既写文件、又用 `$idx ± n` 当区间端点（`$l[0..($idx-2)]`、`-First ($i-1)`），而 `$idx` 从没检查过 `$null`。`$null` 在 PowerShell 里不报错：`0..($null-2)` 就是 `0..-2` = 首行 + 末两行 |
 | **读动词折进写语句里** | `Set-Content $f (Get-Content $f \| Select-Object -First 10)`：一行里既读、又截断、又写回 |
 | **经变量调用的 shell** | `$shellPath='…bash.exe'; & $shellPath -c "rm -rf …"`：程序名不是字面量，正文无法判定 |
@@ -177,7 +177,7 @@ UNC 路径下不存在回收站：`SHFileOperationW` 在那里是擦除并返回
 | 把共享上的东西 `Move-Item` / `robocopy /MOV` 到本地 | 内容到了目标位置，但共享上的原件被永久删除，没有回收站记录 |
 | **内含非法名字的目录**（名字以空格或点结尾，再由 WSL、解压工具或同步客户端留下） | Win32 写到路径里会截掉尾随的空格/点，所以目录树走不完。工具会指出是哪个条目、为什么；把那个名字改成不以空格或点结尾即可 |
 | **被进程占用的目录**（工作目录设在里面，或里面某个文件开着） | 占用它的进程退出后才能删。工具会说这是占用，可据此去查是哪个进程 |
-| **回收站被策略禁用，或单个条目超过该卷回收站上限** | 这种删除会真的抹掉内容，工具无法阻止；它会检查本次删除有没有产生回收记录，没有就在结果里如实报告，而不是报「已进回收站」 |
+| **回收站被策略禁用，或单个条目超过该卷回收站上限** | 这种删除会真的抹掉内容，工具无法阻止；它会核对本次删除是否**新增**了一条回收记录、以及记录指的那个条目是否真的在库里（名字配对、类型一致），两者缺一就在结果里如实报告，而不是报「已进回收站」 |
 
 覆盖的 shell 工具名：`pwsh`、`powershell`、`cmd`、`bash`、`sh`、`zsh`、`shell`、
 `terminal_send`、`terminal_write`。
@@ -188,9 +188,10 @@ UNC 路径下不存在回收站：`SHFileOperationW` 在那里是擦除并返回
 node test/run-all.mjs
 ```
 
-235 项、十四层：命令分类（51）、覆盖守卫（44）、规则漏洞（12）、暂存删除（8）、`file_trash` 操作数守卫（20）、
+248 项、十五层：命令分类（57）、覆盖守卫（44）、规则漏洞（12）、暂存删除（8）、`file_trash` 操作数守卫（20）、
 宿主 schema 与钩子接线（14）、宿主 schema 受理（5）、对真实回收站的端到端（15，含真 `\\localhost\C$` 路径）、
-失败诊断（7）、跨 shell 判定（14）、快筛一致性（5）、逃逸形态（32）、参数形状（8）。
+失败诊断（7）、回收证明（7，假回收站：旧记录不算、缺 `$R` 不算）、跨 shell 判定（14）、快筛一致性（5）、
+逃逸形态（32）、参数形状（8）。
 `test/` 不进 tarball，所以打包前必须全绿；其中两层会加载宿主自己的校验器，找不到 DSH 安装时报「跳过」而非失败。
 另有一层文档检查（`scripts/verify-readme-structure.mjs`）：三份 README 的章节数与表格行数必须一致。
 

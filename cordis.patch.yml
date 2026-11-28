@@ -12,7 +12,13 @@
         forbidEmptyRecycleBin: true
         forbidWipe: true
         blockScriptDeletes: true
+        # `blockTruncatingWrites` is the older single switch for the three content rules.
+        # They are listed separately now so one can be turned off without the others; when
+        # `blockTruncatingWrites` is set and these are not, it still decides all three.
         blockTruncatingWrites: true
+        blockInPlaceRewrite: true
+        blockUncheckedSliceWrite: true
+        blockEmptyWrites: true
         uncRecoverableMove: true
         # Omitted on purpose: the plugin defaults it to a dedicated directory under the
         # system temp folder. Set it to put the share-delete staging area elsewhere.

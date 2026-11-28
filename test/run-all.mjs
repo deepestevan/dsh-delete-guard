@@ -8,6 +8,8 @@
 //   ⑥ 宿主注册    registration.test.mjs —— 桩 ctx 驱动 apply：钩子与两个工具
 //   ⑦ 宿主 schema host-schema.test.mjs  —— 用宿主的 JSON-Schema 校验器卡注册面
 //   ⑧ 端到端      e2e.test.mjs          —— 真移文件、核对回收站占用（含真 UNC 路径）
+//   ⑨ 失败诊断    diagnosis.test.mjs    —— 两个曾指向错误原因的失败，消息要对准下一步
+//   ⑨b 回收证明   proof.test.mjs        —— 假回收站：旧记录不算、缺 $R 不算
 //
 // 本插件没有客户端半体（不挂 UI 插槽），故无 client 层测试。
 // 退出码非 0 表示有失败用例。
@@ -40,6 +42,10 @@ const suites = [
   ['⑦ 宿主 schema', 'host-schema.test.mjs'],
   ['⑧ 端到端', 'e2e.test.mjs', WINDOWS_ONLY],
   ['⑨ 失败诊断', 'diagnosis.test.mjs', WINDOWS_ONLY],
+  // The two proof failures a real volume cannot produce: a record that already existed, and a
+  // record whose `$R` item is missing. The harness dot-sources the bridge and answers it
+  // against a hand-written fake bin.
+  ['⑨b 回收证明', 'proof.test.mjs', WINDOWS_ONLY],
   // Documentation is part of the artifact a user reads, and the three language
   // versions are edited by hand. This layer is a plain script, not a `node --test`
   // file: it checks that the three READMEs still have the same sections and table
