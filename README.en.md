@@ -58,10 +58,10 @@ slice endpoint that feeds a write.
 # from npm
 dsh plugin --profile web add dsh-delete-guard
 # or straight from the repository
-dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.1
+dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.2
 # or from a local tarball (when you have changed the source)
 pnpm pack --pack-destination ./temp/pack     # bump `version` first
-dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.1.tgz
+dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.2.tgz
 # then check that `file_trash` appears in the session; if not, restart dsh web
 ```
 
@@ -98,7 +98,7 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | **Leaving a file empty** | `Clear-Content $f`, `Set-Content $f ''`, `truncate -s 0 $f`, a bare `> $f`, `cp /dev/null $f`, `cat /dev/null > $f`, `printf '' > $f`, `echo -n > $f`, `type nul > $f` — the old content is not saved anywhere; a one-step write that carries new content is unaffected |
 | **A read folded into the write statement** | `Set-Content $f (Get-Content $f \| Select-Object -First 10)` — reads, truncates and writes back on one line |
 | **A shell invoked through a variable** | `$shellPath='…bash.exe'; & $shellPath -c "rm -rf …"` — the program is not a literal, so the body cannot be judged |
-| **An unchecked slice endpoint** | a command that both writes a file and slices with `$idx ± n` (`$l[0..($idx-2)]`, `-First ($i-1)`) where `$idx` was never checked for `$null`. PowerShell does not error: `0..($null-2)` *is* `0..-2` — the first line plus the last two |
+| **An unchecked slice endpoint** | a slice with `$idx ± n` (`$l[0..($idx-2)]`, `-First ($i-1)`) where `$idx` was never checked for `$null`, whose value reaches a file write — the same statement, the same pipeline, or a variable it was assigned to. PowerShell does not error: `0..($null-2)` *is* `0..-2` — the first line plus the last two. A slice that only feeds output is not covered |
 
 **Allowed**: read-only work, commands that only mention a delete word
 (`Select-String -Pattern "Remove-Item"`, `Get-Content shred.exe`), **restoring**
@@ -130,7 +130,7 @@ to `false` has to be restated to stay off):
 | `blockScriptDeletes` | `true` | Refuse deletes in shell scripts and inline strings |
 | `blockTruncatingWrites` | `true` | Compatibility key: sets both rules below, unless they are named |
 | `blockInPlaceRewrite` | `true` | Refuse read-then-rewrite of the same file |
-| `blockUncheckedSliceWrite` | `true` | Refuse an unchecked `$idx ± n` slice endpoint in a command that writes |
+| `blockUncheckedSliceWrite` | `true` | Refuse a slice with an unchecked `$idx ± n` endpoint whose value reaches a file write |
 | `blockEmptyWrites` | `true` | Refuse commands that leave a file with no content (`Clear-Content`, an empty `Set-Content`, `truncate -s 0`, a bare redirect) |
 | `uncRecoverableMove` | `true` | Share deletes: copy to a local NTFS volume, verify, recycle the copy, then remove the original. `false` keeps the plain refusal |
 | `stagingRoot` | `%LOCALAPPDATA%\dsh-delete-guard\staging` | Staging directory for share deletes (must be on a local volume with a bin) |
@@ -193,7 +193,7 @@ it as a share. To keep the content, copy the item to a local NTFS volume first.
 | Moving something off a share (`Move-Item`, `robocopy /MOV`) | The content reaches the destination, but the share copy is unlinked for good and no bin record exists |
 | **A directory holding a name Windows cannot open** (trailing space or dot, usually left by WSL, an extractor or a sync client) | Win32 trims the trailing character when the name goes into a path, so the tree cannot be walked. The tool names the entry and the reason; renaming it so the name no longer ends with a space or dot makes the directory deletable |
 | **A directory a process is using** (its working directory, or an open file inside) | It can be deleted once that process exits. The tool says that is what happened, which is what you need to go and find the process |
-| **A Recycle Bin disabled by policy, or an item larger than the volume's bin quota** | Such a delete really erases the content, and the tool cannot prevent it. It checks that this call **added** a bin record and that the item that record points at is really in the bin (same name suffix, same kind); when either is missing it reports what happened instead of reporting a recycle |
+| **A Recycle Bin that is full, or a volume set not to use one** | Both turn the delete into a permanent erase: `FOF_NOCONFIRMATION` answers Windows' own "delete permanently?" prompt. The tool compares the volume's `MaxCapacity` with the bin's current usage before the call and refuses when the bin is full, leaving the file alone; `NukeOnDelete` is refused the same way. An item larger than the space left in the bin can still be erased by the shell — the post-call check then requires a **new** bin record whose item is really there (same name suffix, same kind), and reports what happened instead of reporting a recycle |
 
 Covered shell tools: `pwsh`, `powershell`, `cmd`, `bash`, `sh`, `zsh`, `shell`,
 `terminal_send`, `terminal_write`.
@@ -204,12 +204,13 @@ Covered shell tools: `pwsh`, `powershell`, `cmd`, `bash`, `sh`, `zsh`, `shell`,
 node test/run-all.mjs
 ```
 
-248 cases across fifteen layers: command classification (57), overwrite guard (44),
+257 cases across fifteen layers: command classification (57), overwrite guard (47),
 rule holes (12), share staging (8), `file_trash` operand guard (20), host schema +
 hook wiring (14), host schema acceptance (5), live end-to-end against the real
-Recycle Bin (15, including a real `\\localhost\C$` path), failure diagnosis (7),
-recycle proof (7, against a hand-written fake bin: a record that was already there and a
-record with no item both fail), cross-shell judgement (14), pre-filter consistency (5),
+Recycle Bin (15, including a real `\\localhost\C$` path), failure diagnosis (9),
+recycle proof (11, against a hand-written fake bin and a stubbed quota: a record that was
+already there, a record with no item, and a bin at its limit are all refused), cross-shell judgement (14),
+pre-filter consistency (5),
 escape shapes (32), argument shapes (8).
 `test/` is not shipped in the tarball, so it
 must be green before packing; two layers load the host's own validators and report

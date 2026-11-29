@@ -173,6 +173,52 @@ test('an ordinary directory still recycles after the diagnosis work', { skip: !W
   assert.equal(result.recycled.length, 1);
 });
 
+test('a bridge that aborts is reported per path, not as an empty result', async () => {
+  // Measured 2026-12-05: the bridge answered `{"error": "…no property Count…"}` after it had
+  // already recycled 111 of a 115-path batch. `recyclePaths` read only `recycled`/`failures`,
+  // so the tool rendered "Nothing was deleted: no usable paths were provided" about a batch
+  // that had deleted 111 items — and the 4 it never reached were reported as nothing at all.
+  const { bridgeFailures } = await import('../lib/recycle.js');
+  const paths = ['C:\\tmp\\a', 'C:\\tmp\\b', 'C:\\tmp\\c'];
+
+  const aborted = bridgeFailures({ error: 'Cannot find property "Count" on this object.' }, paths);
+  assert.deepEqual(aborted.recycled, []);
+  assert.deepEqual(aborted.failures.map((f) => f.path), paths, 'every unanswered path is a failure');
+  for (const failure of aborted.failures) assert.match(failure.error, /Count/);
+
+  // Whatever the bridge did manage to report is kept, and only the rest becomes unknown.
+  const partial = bridgeFailures({
+    error: 'boom',
+    recycled: ['C:\\tmp\\a'],
+    failures: [{ path: 'C:\\tmp\\b', error: 'access denied' }],
+  }, paths);
+  assert.deepEqual(partial.recycled, ['C:\\tmp\\a']);
+  assert.deepEqual(partial.failures.map((f) => f.path), ['C:\\tmp\\b', 'C:\\tmp\\c']);
+  assert.match(partial.failures[0].error, /access denied/);
+  assert.match(partial.failures[1].error, /boom/);
+});
+
+test('the render does not promise recoverability over an item it says was erased', async () => {
+  const { definition } = loadTrashTool();
+  const erased = definition.output.render({}, {
+    recycled: ['C:\\tmp\\a.txt'],
+    staged: [],
+    failures: [{
+      path: 'C:\\tmp\\b.txt',
+      error: 'The shell reported success and the path is gone, but no Recycle Bin record for it appeared on that volume. '
+        + 'The item was erased rather than recycled.',
+    }],
+  }).map((block) => block.text).join('\n');
+  assert.doesNotMatch(erased, /were not permanently erased/);
+
+  const clean = definition.output.render({}, {
+    recycled: ['C:\\tmp\\a.txt'],
+    staged: [],
+    failures: [],
+  }).map((block) => block.text).join('\n');
+  assert.match(clean, /were not permanently erased/);
+});
+
 test('a literal-prefixed local path is stripped, not called a network share', { skip: !WINDOWS }, async () => {
   const { definition } = loadTrashTool();
   const dir = await mkdtemp(join(tmpdir(), 'dsh-diag-prefix-'));

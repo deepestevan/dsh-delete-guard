@@ -325,6 +325,75 @@ test('assertion in any of the usual spellings clears it', () => {
   }
 });
 
+test('a slice that only feeds a display is not the hazard', () => {
+  // Measured 2026-11-28, on a knowledge-base edit: `Select-Object -Skip ($ln+2)` fed a
+  // `ForEach-Object` that prints lines, a `Copy-Item` made a backup of the same file, and the
+  // whole command was refused as a slice risk. The two statements share nothing — the copy
+  // never sees the slice — and `-Skip ($null+2)` is `-Skip 2`, which shows the wrong lines and
+  // writes nothing. Measured in pwsh: the count parameters fail loudly (`-First -1`), they do
+  // not wrap the way `$lines[0..($null-2)]` does.
+  const anchor = "$ln=(Select-String -Path $f -Pattern '^### P21' -Encoding UTF8).LineNumber";
+  for (const cmd of [
+    [
+      '$f="C:\\\\tmp\\\\a.md"',
+      'Copy-Item -LiteralPath $f -Destination "$f.bak" -Force',
+      anchor,
+      'Get-Content $f -Encoding UTF8 | Select-Object -Skip ($ln+2) -First 5 | ForEach-Object { $_ }',
+    ].join('\n'),
+    [anchor, 'Get-Content $f | Select-Object -Skip ($ln+2) -First 5 | ForEach-Object { $_ }'].join('\n'),
+    // A write to a different file, and a slice whose result is only printed.
+    [
+      '$i=(Select-String -Pattern "x" f).LineNumber-1',
+      '$keep=$lines[0..($i-2)]',
+      'Set-Content -LiteralPath $log -Value "done"',
+      '"kept $($keep.Count) lines"',
+    ].join('\n'),
+  ]) {
+    assertAllow(cmd);
+  }
+});
+
+test('the write that receives the slice is still refused', () => {
+  const anchor = "$ln=(Select-String -Path $f -Pattern '^### P21' -Encoding UTF8).LineNumber";
+  const index = '$i=(Select-String -Pattern "x" f).LineNumber-1';
+  for (const cmd of [
+    // Same pipeline: what the slice produces is what `Set-Content` writes.
+    [anchor, 'Get-Content $f | Select-Object -Skip ($ln+2) | Set-Content $f'].join('\n'),
+    // Same statement, nested.
+    [anchor, 'Set-Content $f (Get-Content $f | Select-Object -Skip ($ln+2))'].join('\n'),
+    // The slice is assigned, and the variable is what gets written.
+    [index, '$keep=$L[0..($i-2)]', 'Set-Content -LiteralPath $out -Value $keep'].join('\n'),
+    // …including when the assignment spans lines: `$sum=@(` owns the slice inside it.
+    [index, '$sum=@(', "  '# heading',", '  $L[0..($i-2)]', ')', 'Set-Content -Path $f -Value $sum'].join('\n'),
+    // …and when the assignment is the pipeline that ends in the slice.
+    [index, '$head = $L | Select-Object -First ($i-1)', 'Set-Content -LiteralPath $f -Value $head'].join('\n'),
+  ]) {
+    assertDeny(cmd, 'slice-risk');
+  }
+});
+
+
+test('a > inside quotes is a pattern, not a redirect', () => {
+  // Measured 2026-11-30: `Select-String -Pattern 'a>b'` contributed a write target `b`, so a
+  // pipeline that only prints a window looked like it wrote a file. A `>` is a redirect only
+  // when it is outside quotes; the token keeps a `masked` copy for exactly this question.
+  const anchor = "$ln=(Select-String -Path $f -Pattern '^### P21' -Encoding UTF8).LineNumber";
+  const index = '$i=(Select-String -Pattern "x" f).LineNumber-1';
+  for (const cmd of [
+    [anchor, "Get-Content $f | Select-String -Pattern 'a>b' | Select-Object -Skip ($ln+2) -First 3"].join('\n'),
+    // `2>&1` merges two streams; it writes no file.
+    [index, 'Get-Content $f 2>&1 | Select-Object -Skip ($i+2) -First 3'].join('\n'),
+    'Set-Content -LiteralPath out.md -Value "x>y"',
+  ]) {
+    assertAllow(cmd);
+  }
+  // …and a real, unquoted redirect still counts as the write that receives the slice.
+  assertDeny([index, 'Get-Content $f | Select-Object -Skip ($i+2) > out.md'].join('\n'), 'slice-risk');
+  // A redirect whose *target* is quoted keeps working: the `>` is unquoted, the path is not.
+  assertDeny('Clear-Content -LiteralPath "my notes.md"', 'empty-write');
+  assertDeny('> "my notes.md"', 'empty-write');
+});
+
 // --- precedence and policy switches ---------------------------------------
 
 test('a command that both deletes and truncates reports the truncation', () => {

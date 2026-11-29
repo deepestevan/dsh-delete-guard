@@ -22,7 +22,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -151,23 +151,35 @@ test('file_trash recycles the file the Git Bash path denotes, not the cwd-drive 
 
   // The file the user meant, reachable as `/c/<name>/target.txt` from Git Bash.
   // Built with the literal-prefix spelling so the path can hold no surprise.
+  //
+  // The drive root is deliberate: only a real `C:\<x>` can be told apart from the
+  // `C:\c\<x>` lookalike, so the fixture cannot live under a temp dir. Because of
+  // that the directory has to be removed here — measured 2026-12-05, a copy of this
+  // file left one empty `C:\dsh-cross-shell-<pid>` behind on every run that reached
+  // the mkdir, 146 of them by then. `finally` so a failing assertion cleans up too.
   const { mkdirSync } = await import('node:fs');
   mkdirSync(intendedDir, { recursive: true });
   writeFileSync(join(intendedDir, 'target.txt'), 'x', 'utf8');
 
-  const result = await trash.execute({ paths: [`/c/${name}/target.txt`] }, {
-    callId: 'cross-shell',
-    name: 'file_trash',
-    arguments: {},
-    signal: new AbortController().signal,
-    agent: { session: { header: { cwd: CWD } } },
-  });
+  try {
+    const result = await trash.execute({ paths: [`/c/${name}/target.txt`] }, {
+      callId: 'cross-shell',
+      name: 'file_trash',
+      arguments: {},
+      signal: new AbortController().signal,
+      agent: { session: { header: { cwd: CWD } } },
+    });
 
-  assert.deepEqual(result.failures, [], 'the call should not fail');
-  assert.equal(result.recycled.length, 1, 'exactly one path should be recycled');
-  assert.equal(existsSync(join(intendedDir, 'target.txt')), false, 'the intended file should be gone');
-  // Nothing was created where the old resolution would have pointed.
-  assert.equal(existsSync(lookalikeDir), false, 'no lookalike directory should have been touched');
+    assert.deepEqual(result.failures, [], 'the call should not fail');
+    assert.equal(result.recycled.length, 1, 'exactly one path should be recycled');
+    assert.equal(existsSync(join(intendedDir, 'target.txt')), false, 'the intended file should be gone');
+    // Nothing was created where the old resolution would have pointed.
+    assert.equal(existsSync(lookalikeDir), false, 'no lookalike directory should have been touched');
+  } finally {
+    // Only the fixture's own scratch directory: its file was already recycled above,
+    // so this removes an empty shell, not user data.
+    rmSync(intendedDir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -55,10 +55,10 @@ Git Bash の `/c/...` パス、ごみ箱を空にするあらゆる書き方に�
 # npm から導入
 dsh plugin --profile web add dsh-delete-guard
 # またはリポジトリから直接
-dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.1
+dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.2
 # またはローカルの tarball から（ソースを変更したとき）
 pnpm pack --pack-destination ./temp/pack     # 先に package.json の version を上げる
-dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.1.tgz
+dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.2.tgz
 # 導入後にセッションへ file_trash が現れたか確認し、無ければ dsh web を再起動する
 ```
 
@@ -95,7 +95,7 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | **ファイルを空にする** | `Clear-Content $f`、`Set-Content $f ''`、`truncate -s 0 $f`、裸の `> $f`、`cp /dev/null $f`、`cat /dev/null > $f`、`printf '' > $f`、`echo -n > $f`、`type nul > $f`——古い内容の控えが残りません。新しい内容を持つ一括書き込みは対象外 |
 | **書き込み文に折り込まれた読み取り** | `Set-Content $f (Get-Content $f \| Select-Object -First 10)`——1 行で読み・切り詰め・書き戻し |
 | **変数経由のシェル呼び出し** | `$shellPath='…bash.exe'; & $shellPath -c "rm -rf …"`——プログラム名がリテラルでなく、本体を判定できない |
-| **未検査のスライス端点** | 同一コマンド内でファイルを書き、かつ `$idx ± n` を端点に使う（`$l[0..($idx-2)]`、`-First ($i-1)`）。`$idx` は `$null` 検査済みでない。PowerShell はエラーにせず、`0..($null-2)` は `0..-2`（先頭行 + 末尾 2 行）になる |
+| **未検査のスライス端点** | `$idx ± n` を端点に使う（`$l[0..($idx-2)]`、`-First ($i-1)`）うえ、`$idx` が `$null` 検査済みでなく、その値がファイル書き込みに届く（同じ文・同じパイプライン・代入先の変数のいずれか）。PowerShell はエラーにせず、`0..($null-2)` は `0..-2`（先頭行 + 末尾 2 行）になる。表示にしか使わないスライスは対象外 |
 
 **許可される**：読み取り専用の作業、削除語に言及するだけのコマンド
 （`Select-String -Pattern "Remove-Item"`、`Get-Content shred.exe`）、ごみ箱から
@@ -127,7 +127,7 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | `blockScriptDeletes` | `true` | シェルスクリプトとインライン文字列内の削除を拒否 |
 | `blockTruncatingWrites` | `true` | 互換キー：下の 2 つを個別に書かなければ両方に効く |
 | `blockInPlaceRewrite` | `true` | 同一ファイルを読んで書き戻す書き換えを拒否 |
-| `blockUncheckedSliceWrite` | `true` | 書き込みを伴う未検査の `$idx ± n` スライス端点を拒否 |
+| `blockUncheckedSliceWrite` | `true` | 値がファイル書き込みに届く、未検査の `$idx ± n` スライス端点を拒否 |
 | `blockEmptyWrites` | `true` | ファイルを空にする書き込み（`Clear-Content`、空値の `Set-Content`、`truncate -s 0`、裸のリダイレクト）を拒否 |
 | `uncRecoverableMove` | `true` | 共有の削除：ローカル NTFS へ複製 → 検証 → 複製をごみ箱へ → その後に元を削除。`false` で拒否のみ |
 | `stagingRoot` | `%LOCALAPPDATA%\dsh-delete-guard\staging` | 共有削除のステージング先（ごみ箱のあるローカルボリューム） |
@@ -184,7 +184,7 @@ UNC ではありませんが、ブリッジはドライブ種別で判定して�
 | 共有上のものを `Move-Item` / `robocopy /MOV` で移動 | 内容は移動先に残るが、共有側は完全に unlink され、ごみ箱の記録も残らない |
 | **Windows が開けない名前を含むディレクトリ**（末尾が空白またはピリオド。WSL・解凍ツール・同期クライアントが残す） | Win32 はパスに書くとき末尾の文字を切り落とすため、ツリーを走査できない。どの項目がなぜ駄目かは伝える。末尾が空白・ピリオドでなくなるよう改名すれば削除できる |
 | **プロセスが使用中のディレクトリ**（作業ディレクトリに設定されている、または中のファイルが開かれている） | そのプロセスが終了すれば削除できる。使用中であることは伝えるので、原因を探す手がかりになる |
-| **ポリシーでごみ箱が無効、または項目がボリュームのごみ箱上限を超える** | その削除は実際に内容を消し、ツールには防げません。今回の削除でごみ箱レコードが**新たに**増えたか、そのレコードが指す項目が実際にごみ箱にあるか（名前の対応と種類の一致）を確認し、どちらか欠ければ「ごみ箱へ移動」ではなく実際の結果を報告します |
+| **ごみ箱がいっぱい、またはそのボリュームがごみ箱を使わない設定** | どちらも削除を完全消去に変えます（`FOF_NOCONFIRMATION` が Windows 自身の「完全に削除しますか？」に答えてしまいます）。ツールは呼び出し前にボリュームの `MaxCapacity` と現在の使用量を比べ、いっぱいなら拒否してファイルに触れません。`NukeOnDelete` も同様に拒否します。1 項目がごみ箱の残り容量より大きい場合はシェルが消去することがあり、そのときは呼び出し後の確認が「**新たに**増えたレコード」と「そのレコードが指す項目が実在すること」（名前の対応と種類の一致）を要求し、「ごみ箱へ移動」ではなく実際の結果を報告します |
 
 対象のシェルツール名：`pwsh`、`powershell`、`cmd`、`bash`、`sh`、`zsh`、`shell`、
 `terminal_send`、`terminal_write`。判定は文の命令語・呼び出しの形・プログラム位置で行い、行内に語が現れたかどうかでは見ません。
@@ -195,10 +195,11 @@ UNC ではありませんが、ブリッジはドライブ種別で判定して�
 node test/run-all.mjs
 ```
 
-15 層・248 ケース：コマンド分類（57）、上書きガード（44）、規則の穴（12）、共有ステージング（8）、
+15 層・257 ケース：コマンド分類（57）、上書きガード（47）、規則の穴（12）、共有ステージング（8）、
 `file_trash` オペランドガード（20）、ホストのスキーマとフック配線（14）、ホストのスキーマ受理（5）、
-実ごみ箱に対するエンドツーエンド（15、実 `\\localhost\C$` パスを含む）、失敗診断（7）、
-ごみ箱の証明（7、手書きの偽ごみ箱：既にあったレコードと項目の無いレコードはどちらも失敗）、
+実ごみ箱に対するエンドツーエンド（15、実 `\\localhost\C$` パスを含む）、失敗診断（9）、
+ごみ箱の証明（11、手書きの偽ごみ箱と差し替えたクォータ：既にあったレコード・項目の無いレコード・
+上限に達したごみ箱はいずれも拒否）、
 シェル横断の判定（14）、事前フィルタの一貫性（5）、回避形態（32）、引数の形状（8）。`test/` は tarball に
 含まれないので、パック前に緑である必要があります。うち 2 層はホスト自身の検証器を読み込むため、
 DSH のインストールが無い環境では失敗ではなく**スキップ**として報告されます。

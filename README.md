@@ -49,10 +49,10 @@ agent 删掉文件的原因通常很平常：记错路径、抄错一个字符�
 # 从 npm 安装
 dsh plugin --profile web add dsh-delete-guard
 # 或直接从仓库安装（npm 不可用时）
-dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.1
+dsh plugin --profile web add github:deepestevan/dsh-delete-guard#v2.5.2
 # 或者从本地 tarball（改过源码时用这条）
 pnpm pack --pack-destination ./temp/pack     # 先升 package.json 的 version
-dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.1.tgz
+dsh plugin --profile web add file:./temp/pack/dsh-delete-guard-2.5.2.tgz
 # 装完确认会话里已经出现 file_trash 工具；没有就重启 dsh web
 ```
 
@@ -88,7 +88,7 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | 脚本内删除 | 内联 shell / Python / Node 体里的删除动词与擦除调用；把含删除的文本写进 `.ps1`/`.sh`/`.bat`（shell 动词表对它们精确）。写 `.py`/`.js` 不受限 |
 | **读改写同一个文件** | `(Get-Content $f) \| Set-Content $f`、`$c = Get-Content $f; Set-Content $f $c`、`cat $f > $f`、`::ReadAllText` → `::WriteAllText`——新内容来自唯一的副本。`sed -i` 只放行有界的 `s///`，`d` 与整行模式仍拒。先**把原文件**复制到 `<name>.bak` / `.tmp` / `.new` 再写回的放行；把**新内容**写进临时文件再覆盖回原件的除外——那一步没有留下旧内容 |
 | **把文件写成空** | `Clear-Content $f`、`Set-Content $f ''`、`truncate -s 0 $f`、裸 `> $f`、`cp /dev/null $f`、`cat /dev/null > $f`、`printf '' > $f`、`echo -n > $f`、`type nul > $f`——旧内容没留副本；带新内容的一次性写不受影响 |
-| **未断言的切片端点** | 同一命令里既写文件、又用 `$idx ± n` 当区间端点（`$l[0..($idx-2)]`、`-First ($i-1)`），而 `$idx` 从没检查过 `$null`。`$null` 在 PowerShell 里不报错：`0..($null-2)` 就是 `0..-2` = 首行 + 末两行 |
+| **未断言的切片端点** | 用 `$idx ± n` 当区间端点（`$l[0..($idx-2)]`、`-First ($i-1)`）、`$idx` 从没检查过 `$null`，而且切片的值被写进文件——同一条语句、同一条管道，或者写的就是它赋过的变量。`$null` 在 PowerShell 里不报错：`0..($null-2)` 就是 `0..-2` = 首行 + 末两行；只用来显示的不算 |
 | **读动词折进写语句里** | `Set-Content $f (Get-Content $f \| Select-Object -First 10)`：一行里既读、又截断、又写回 |
 | **经变量调用的 shell** | `$shellPath='…bash.exe'; & $shellPath -c "rm -rf …"`：程序名不是字面量，正文无法判定 |
 
@@ -119,7 +119,7 @@ terminal_send: "Remove-Item C:\tmp\a.txt"
 | `blockScriptDeletes` | `true` | 禁止 shell 脚本与内联字符串里的删除 |
 | `blockTruncatingWrites` | `true` | 兼容键：未单独写下面两项时，对两者都生效 |
 | `blockInPlaceRewrite` | `true` | 禁止「读同一文件再覆盖回去」的整档重写 |
-| `blockUncheckedSliceWrite` | `true` | 禁止未断言端点（`$idx ± n`）的切片 + 写文件 |
+| `blockUncheckedSliceWrite` | `true` | 禁止未断言端点（`$idx ± n`）的切片值被写进文件 |
 | `blockEmptyWrites` | `true` | 禁止把文件写成空内容（`Clear-Content`、空值 `Set-Content`、`truncate -s 0`、裸重定向） |
 | `uncRecoverableMove` | `true` | 共享删除：先复制到本地 NTFS 卷 + 校验 + 回收副本，再删原件；`false` 则纯拒绝 |
 | `stagingRoot` | `%LOCALAPPDATA%\dsh-delete-guard\staging` | 共享删除的暂存目录（必须在有回收站的本地卷上） |
@@ -177,7 +177,7 @@ UNC 路径下不存在回收站：`SHFileOperationW` 在那里是擦除并返回
 | 把共享上的东西 `Move-Item` / `robocopy /MOV` 到本地 | 内容到了目标位置，但共享上的原件被永久删除，没有回收站记录 |
 | **内含非法名字的目录**（名字以空格或点结尾，再由 WSL、解压工具或同步客户端留下） | Win32 写到路径里会截掉尾随的空格/点，所以目录树走不完。工具会指出是哪个条目、为什么；把那个名字改成不以空格或点结尾即可 |
 | **被进程占用的目录**（工作目录设在里面，或里面某个文件开着） | 占用它的进程退出后才能删。工具会说这是占用，可据此去查是哪个进程 |
-| **回收站被策略禁用，或单个条目超过该卷回收站上限** | 这种删除会真的抹掉内容，工具无法阻止；它会核对本次删除是否**新增**了一条回收记录、以及记录指的那个条目是否真的在库里（名字配对、类型一致），两者缺一就在结果里如实报告，而不是报「已进回收站」 |
+| **回收站已满，或该卷被设成不用回收站** | 这两种情况下系统会把删除做成永久擦除：`FOF_NOCONFIRMATION` 让 Windows 自问自答「要永久删除吗」。工具在调用前按该卷配额（`MaxCapacity`）与实际占用判定，已满就拒绝、文件不动；`NukeOnDelete` 同样拒绝。单个条目大于该卷剩余容量时系统仍可能擦除——事后核对要求本次**新增**一条回收记录、且记录指的那个条目真的在库里（名字配对、类型一致），缺一就如实报告，而不是报「已进回收站」 |
 
 覆盖的 shell 工具名：`pwsh`、`powershell`、`cmd`、`bash`、`sh`、`zsh`、`shell`、
 `terminal_send`、`terminal_write`。
@@ -188,9 +188,9 @@ UNC 路径下不存在回收站：`SHFileOperationW` 在那里是擦除并返回
 node test/run-all.mjs
 ```
 
-248 项、十五层：命令分类（57）、覆盖守卫（44）、规则漏洞（12）、暂存删除（8）、`file_trash` 操作数守卫（20）、
+257 项、十五层：命令分类（57）、覆盖守卫（47）、规则漏洞（12）、暂存删除（8）、`file_trash` 操作数守卫（20）、
 宿主 schema 与钩子接线（14）、宿主 schema 受理（5）、对真实回收站的端到端（15，含真 `\\localhost\C$` 路径）、
-失败诊断（7）、回收证明（7，假回收站：旧记录不算、缺 `$R` 不算）、跨 shell 判定（14）、快筛一致性（5）、
+失败诊断（9）、回收证明（11，假回收站 + 配额判定：旧记录不算、缺 `$R` 不算）、跨 shell 判定（14）、快筛一致性（5）、
 逃逸形态（32）、参数形状（8）。
 `test/` 不进 tarball，所以打包前必须全绿；其中两层会加载宿主自己的校验器，找不到 DSH 安装时报「跳过」而非失败。
 另有一层文档检查（`scripts/verify-readme-structure.mjs`）：三份 README 的章节数与表格行数必须一致。

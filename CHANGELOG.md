@@ -3,6 +3,80 @@
 All notable changes to this plugin, newest first. A version's date is the day its package was
 packed, local time (UTC+8).
 
+## [2.5.2] — 2026-12-05
+
+**Two refusals that paired the wrong evidence, and three gaps in what a recycle can promise.**
+The slice rule now counts only a write the slice can reach, and a `>` inside quotes is a pattern
+rather than a redirect. `file_trash` refuses before the call when a volume's bin is full,
+answers for every path when the bridge stops part-way, and re-reads the bin before calling an
+item erased. Nothing needs reconfiguring.
+
+### Refusals that paired two unrelated statements
+
+| Shape | Was | Now |
+| --- | --- | --- |
+| `Get-Content $f \| Select-Object -Skip ($ln+2) -First 5 \| ForEach-Object { … }`, with `Copy-Item $f "$f.bak"` earlier in the same command | refused as a slice risk — the backup counted as "the command writes a file" | allowed; the slice feeds output and the backup never sees it |
+| the same display window, after `Out-File $env:TEMP\dump.yml` or `Set-Content new-file.js` | refused | allowed |
+| `$l[($i-6)..($i+60)]` printed at the end of a command that had already written another file | refused | allowed |
+
+### What still counts as a write
+
+| Link | Example |
+| --- | --- |
+| the same statement | `Set-Content $f $l[0..($idx-2)]` |
+| the same pipeline | `$l[0..($idx-2)] \| Set-Content $f` |
+| a variable the slice was assigned to | `$keep=$l[0..($idx-2)]; Set-Content $out $keep` |
+| a variable appended to, or built by a multi-line `@( … )` | `$out += $l[0..($idx-2)]`; `$sum=@(` … `$L[0..($i-2)]` … `)` |
+
+`Select-Object -First/-Skip/-Last ($idx±n)` is judged the same way. With `$null` it either
+shifts the window (`+2` reads as "skip two lines") or fails parameter validation, so the
+damage still needs the result to reach a write.
+
+### A `>` inside quotes is a pattern, not a redirect
+
+The write detection read a token's text, where `'a>b'` and `> b` look alike. `Select-String
+-Pattern 'a>b'` therefore contributed a write target `b`, and a pipeline that only printed a
+window counted as writing a file.
+
+| Shape | Was | Now |
+| --- | --- | --- |
+| `Get-Content $f \| Select-String -Pattern 'a>b' \| Select-Object -Skip ($ln+2)` | refused — the pattern's `>` was read as a redirect | allowed |
+| `Get-Content $f 2>&1 \| Select-Object -Skip ($i+2)` | depended on the `&` splitter to come out right | allowed by rule: a stream merge writes no file |
+| `Clear-Content -LiteralPath "my notes.md"`, `> "my notes.md"` | refused | unchanged — the `>` is outside quotes, the quoted path is the target |
+
+A token now carries its text twice: as written, and with every quoted character replaced by
+NUL. A rule that asks whether a token carries shell syntax reads the second copy.
+
+### When the bin is full, refuse instead of erasing
+
+Windows answers its own "*the Recycle Bin is full — delete permanently?*" prompt silently under
+`FOF_NOCONFIRMATION`, so past a volume's limit every recycle is an erase that still returns 0.
+`file_trash` now checks the limit before the call and refuses.
+
+| Shape | Was | Now |
+| --- | --- | --- |
+| a recycle on a volume whose bin is at or over `MaxCapacity` | the shell erased the item and reported success | refused before the call, naming the usage, the limit and the two ways out; the item is not touched |
+| a volume set to skip the bin (`NukeOnDelete`) | erased, reported as recycled until the record check caught it | refused before the call |
+| a limit that cannot be read | — | no check is drawn from it, and the post-call proof still reports the truth |
+
+### A batch that stops part-way no longer reports "nothing was deleted"
+
+| Shape | Was | Now |
+| --- | --- | --- |
+| a 115-path call where the bridge threw after 111 of them were already recycled | `Nothing was deleted: no usable paths were provided` — the bridge's error was dropped, and every path lost its answer | each unanswered path is a failure carrying the bridge's message, and the ones it did report are kept |
+| the throw itself: a directory with no unaddressable name reaching the `0x2` diagnosis | `$null.Count` under strict mode aborted the whole request | `@($bad).Count`; the diagnosis returns nothing and the request continues |
+| a result whose failures include an erased item | ended with "Items reported above are recoverable … they were not permanently erased" | that sentence is printed only when nothing above it was reported as gone |
+
+### Reading the record after the call
+
+| Was | Now |
+| --- | --- |
+| one scan, immediately after `SHFileOperationW` returned | up to four scans over ~360 ms, and only when the first finds nothing. A 334-directory sweep reported 173 of them as "gone without a bin record" while the bin grew by roughly 290 items — the reports were reading it too early |
+
+Tests 248 → 257. On the 6,000-command sample the refusal count falls 44 → 43; on this machine's
+session logs the slice change frees 28 refusals, and 30 that were refused as slice risks are
+still refused, now as in-place rewrites — the rule that names the real mistake.
+
 ## [2.5.1] — 2026-11-28
 
 **Where the rules look, and what proves a recycle.** The git rule now reads the subcommand

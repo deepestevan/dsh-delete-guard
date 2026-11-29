@@ -225,6 +225,118 @@ function Test-RecyclableVolume {
     return "Volume $root has no Recycle Bin (file system: $shown), so recycling here would erase the item permanently. Move it to an NTFS volume first, or delete it from Explorer where Windows can warn the user."
 }
 
+function Get-BinQuota {
+    <#
+      This volume's Recycle Bin size limit, and whether the volume is set to skip the bin.
+
+      Two per-volume settings decide whether `SHFileOperationW` recycles or erases, and neither
+      is visible from the path:
+
+        HKCU\…\Explorer\BitBucket\Volume\{GUID}\MaxCapacity    the limit, in MB
+        HKCU\…\Explorer\BitBucket\Volume\{GUID}\NukeOnDelete   1 = do not keep anything
+
+      `FOF_NOCONFIRMATION` answers the shell's own "*the Recycle Bin is full — delete
+      permanently?*" prompt with yes, so once the bin is at its limit every further call erases
+      and still returns 0. Measured 2026-12-05 on this machine: the C: bin held 26.2 GB against
+      a 25.2 GB limit and a temporary-directory sweep erased instead of recycling while the API
+      reported success.
+
+      Returns `{ status, maxBytes, nuke }`. `status = 'unknown'` means the volume GUID or the
+      registry key could not be read; nothing is concluded from that, because guessing either
+      way would refuse harmless deletes or promise a recycle that cannot happen.
+    #>
+    param([Parameter(Mandatory)][string] $Root)
+
+    $unknown = [pscustomobject]@{ status = 'unknown'; maxBytes = $null; nuke = $false }
+    $letter = $Root.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $volume = $null
+    try {
+        $volume = Get-CimInstance -ClassName Win32_Volume -Filter "DriveLetter='$letter'" -ErrorAction Stop |
+            Select-Object -First 1
+    } catch {
+        return $unknown
+    }
+    if ($null -eq $volume) { return $unknown }
+    $match = [regex]::Match([string]$volume.DeviceID, '\{[0-9a-fA-F-]{36}\}')
+    if (-not $match.Success) { return $unknown }
+    $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\$($match.Value)"
+    try { $props = Get-ItemProperty -Path $key -ErrorAction Stop } catch { return $unknown }
+
+    $names = @($props.PSObject.Properties.Name)
+    $nuke = $false
+    if ($names -contains 'NukeOnDelete') { $nuke = ([int64]$props.NukeOnDelete -eq 1) }
+    $max = $null
+    if ($names -contains 'MaxCapacity') {
+        $mb = [int64]$props.MaxCapacity
+        if ($mb -gt 0) { $max = $mb * 1MB }
+    }
+    return [pscustomobject]@{ status = 'ok'; maxBytes = $max; nuke = $nuke }
+}
+
+function Test-BinFull {
+    <#
+      Would this much usage leave the bin at or over its limit?
+
+      A separate function so the decision can be checked on its own: the registry read and the
+      usage query are machine state, the comparison is not.
+    #>
+    param($MaxBytes, [int64] $UsedBytes)
+    if ($null -eq $MaxBytes) { return $false }
+    return ($UsedBytes -ge [int64]$MaxBytes)
+}
+
+# One quota lookup per volume per request: the CIM query and the registry read are far more
+# expensive than the recycle itself, and the answer cannot change inside one bridge call.
+$script:QuotaByRoot = @{}
+
+function Test-BinQuota {
+    <#
+      Refuse a recycle this volume's Recycle Bin cannot absorb.
+
+      Returns $null when the call should proceed, otherwise the refusal text. Refusing leaves
+      the item where it is, which is the whole point: an erase dressed as a recycle is the one
+      outcome this tool exists to prevent.
+    #>
+    param([Parameter(Mandatory)][string] $Path)
+
+    $root = Get-DriveRoot -Path $Path
+    if (-not $script:QuotaByRoot.ContainsKey($root)) {
+        $script:QuotaByRoot[$root] = Get-BinQuota -Root $root
+    }
+    $quota = $script:QuotaByRoot[$root]
+    if ($quota.status -ne 'ok') { return $null }
+    if ($quota.nuke) {
+        return "That volume is set not to use the Recycle Bin (NukeOnDelete), so recycling here would erase the item permanently. Clear that setting in the Recycle Bin's properties, or copy the item to a volume that keeps a bin, then retry — this path was not touched."
+    }
+    if ($null -eq $quota.maxBytes) { return $null }
+
+    $info = New-Object SHQUERYRBINFO
+    $info.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][SHQUERYRBINFO])
+    $rc = [RecycleBinNative]::SHQueryRecycleBinW($root, [ref]$info)
+    if ($rc -ne 0) { return $null }
+    if (-not (Test-BinFull -MaxBytes $quota.maxBytes -UsedBytes ([int64]$info.i64Size))) { return $null }
+
+    return (Format-BinFullMessage -Root $root -UsedBytes ([int64]$info.i64Size) `
+        -MaxBytes ([int64]$quota.maxBytes) -Items ([int64]$info.i64NumItems))
+}
+
+function Format-BinFullMessage {
+    <#
+      The refusal text for a bin that has no room, kept separate so the sentence can be checked
+      without a full bin. A refusal that throws while formatting would turn "this path was not
+      touched" into a bridge error — the same failure shape as the `.Count` crash.
+    #>
+    param(
+        [Parameter(Mandatory)][string] $Root,
+        [Parameter(Mandatory)][int64] $UsedBytes,
+        [Parameter(Mandatory)][int64] $MaxBytes,
+        [Parameter(Mandatory)][int64] $Items
+    )
+    $used = '{0:N1} GB' -f ($UsedBytes / 1GB)
+    $limit = '{0:N1} GB' -f ($MaxBytes / 1GB)
+    return "The Recycle Bin on $Root is full ($used of $limit, $Items items), and Windows answers its own 'delete permanently?' prompt silently here — so recycling would erase the item instead of keeping it recoverable. Empty the Recycle Bin or raise its size, then retry: this path was not touched."
+}
+
 function Get-NamesWin32CannotAddress {
     <#
       Find entries whose name Windows will not resolve when handed as a path.
@@ -334,7 +446,14 @@ function Get-FailureDiagnosis {
         if (-not $exists) {
             return 'The path is not there now — something else removed it between the check and the call.'
         }
-        $bad = Get-NamesWin32CannotAddress -Path $Path
+        # `@($bad)`, not `$bad`: the function ends with `return $found.ToArray()`, and
+        # PowerShell unwraps an empty array to *nothing*, so a tree with no unaddressable
+        # entry hands back `$null`. Under `Set-StrictMode -Version Latest` the next
+        # `$bad.Count` then throws "在此对象上找不到属性" and the whole recycle request
+        # aborts with a JSON error — every path in the batch lost its answer, and the caller
+        # was told nothing had been deleted (measured 2026-12-05, a 115-path batch that had
+        # already recycled 111 of them).
+        $bad = @(Get-NamesWin32CannotAddress -Path $Path)
         if ($bad.Count -eq 0) {
             return $null
         }
@@ -511,6 +630,11 @@ function Invoke-RecycleOne {
 
     $refusal = Test-RecyclableVolume -Path $Path
     if ($null -ne $refusal) { return $refusal }
+    # …and the volume has to have room left in its bin. Past the limit the shell erases and
+    # reports success, which is how a temporary-directory sweep on 2026-12-05 lost items on a
+    # machine whose C: bin was over its 25.2 GB limit.
+    $full = Test-BinQuota -Path $Path
+    if ($null -ne $full) { return $full }
 
     $root = Get-DriveRoot -Path $Path
     # Two things are captured before the call, because neither can be recovered after it:
@@ -544,9 +668,22 @@ function Invoke-RecycleOne {
     if (Test-Path -LiteralPath $Path) { return 'The path still exists after the recycle operation.' }
     # …and that it left *into the bin*. A missing record means the shell erased it: report
     # that as a failure, because "the path is gone" is what a permanent delete looks like too.
+    #
+    # The record is written by the shell as part of the move and can land a moment after the
+    # call returns. Measured 2026-12-05: a sweep of 334 directories reported 173 of them as
+    # "gone without a bin record" while the bin grew by roughly 290 items — the reports were
+    # reading the bin too early, so the tool both under-reported recycles and cried erasure.
+    # Three more scans cost ~360 ms and are only paid when the first one finds nothing.
     $proof = Find-NewRecycleRecord -Root $root -Path $Path -Before $before -WantDirectory $wasDirectory
+    $scans = 1
+    while ($proof.status -eq 'missing' -and $scans -lt 4) {
+        Start-Sleep -Milliseconds 120
+        $proof = Find-NewRecycleRecord -Root $root -Path $Path -Before $before -WantDirectory $wasDirectory
+        $scans += 1
+    }
     if ($proof.status -eq 'missing') {
-        return 'The shell reported success and the path is gone, but no Recycle Bin record for it appeared on that volume, so the item was erased permanently rather than recycled. Restoring it is no longer possible; say so instead of reporting a recycle.'
+        $waited = ($scans - 1) * 120
+        return "The shell reported success and the path is gone, but no Recycle Bin record for it appeared on that volume — checked $scans times over $waited ms. The item was erased rather than recycled, so restoring it is no longer possible; say so instead of reporting a recycle."
     }
     if ($proof.status -eq 'unpaired') {
         return 'The shell reported success and the path is gone, and a Recycle Bin record for it was written — but the item that record points at is not in the bin, so there is nothing to restore. Check the Recycle Bin for that drive before reporting a recycle.'

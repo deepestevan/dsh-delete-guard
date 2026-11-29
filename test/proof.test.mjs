@@ -207,3 +207,69 @@ test('a pre-scan that already failed is reported as unknown', { skip: !WINDOWS }
 
   assert.equal(result.status, 'unreadable', 'without a "before" picture nothing can be proven new');
 });
+
+test('an empty list of unaddressable names does not abort the request', { skip: !WINDOWS }, async () => {
+  // Measured 2026-12-05: `Get-NamesWin32CannotAddress` ends with `return $found.ToArray()`, and
+  // PowerShell unwraps an empty array to nothing — so `$bad` was `$null` and `$bad.Count` threw
+  // under StrictMode. The whole recycle request then answered with a JSON error after 111 of its
+  // 115 paths had already been recycled, and the caller was told nothing had been deleted.
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-proof-'));
+  const plain = join(dir, 'plain');
+  await mkdir(plain, { recursive: true });
+
+  const [result] = await prove(dir, [
+    { kind: 'diagnosis', name: 'empty-unaddressable', code: 0x2, path: plain },
+  ]);
+
+  assert.equal(result.threw, false, `Get-FailureDiagnosis threw: ${result.text}`);
+  assert.equal(result.text, null, 'with nothing unaddressable, 0x2 has no extra diagnosis');
+});
+
+test('a bin at its limit is full, and an unread limit is not', { skip: !WINDOWS }, async () => {
+  // The comparison that decides whether recycling would erase. Past the limit the shell answers
+  // its own "delete permanently?" prompt with yes and still returns 0.
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-proof-'));
+  const [under, atLimit, over, unknown] = await prove(dir, [
+    { kind: 'binfull', name: 'under', maxBytes: 1000, usedBytes: 999 },
+    { kind: 'binfull', name: 'at-limit', maxBytes: 1000, usedBytes: 1000 },
+    { kind: 'binfull', name: 'over', maxBytes: 1000, usedBytes: 5000 },
+    { kind: 'binfull', name: 'unknown-limit', maxBytes: null, usedBytes: 999999 },
+  ]);
+
+  assert.equal(under.full, false);
+  assert.equal(atLimit.full, true, 'at the limit the next recycle is an erase');
+  assert.equal(over.full, true);
+  assert.equal(unknown.full, false, 'an unreadable limit must not refuse harmless deletes');
+});
+
+test('the volume quota is either read or reported unknown', { skip: !WINDOWS }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-proof-'));
+  const root = `${process.env.SystemDrive ?? 'C:'}\\`;
+  const [result] = await prove(dir, [{ kind: 'quota', name: 'system-drive', root }]);
+
+  assert.ok(['ok', 'unknown'].includes(result.status), `unexpected status: ${result.status}`);
+  if (result.status === 'ok') {
+    assert.ok(result.maxBytes === null || result.maxBytes > 0, 'a read limit is positive');
+    assert.equal(typeof result.nuke, 'boolean');
+  }
+});
+
+test('the refusal for a full bin names both numbers and the way out', { skip: !WINDOWS }, async () => {
+  // A refusal that throws while formatting would replace "this path was not touched" with a
+  // bridge error — the same shape as the `.Count` crash this round fixed.
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-proof-'));
+  const [result] = await prove(dir, [{
+    kind: 'binmessage',
+    name: 'full-message',
+    root: 'C:\\',
+    usedBytes: 28_147_219_660,
+    maxBytes: 27_062_272_000,
+    items: 1205,
+  }]);
+
+  assert.match(result.text, /Recycle Bin on C:.* is full/);
+  assert.match(result.text, /26\.2 GB of 25\.2 GB, 1205 items/, `expected both figures, got: ${result.text}`);
+  assert.match(result.text, /not touched/, 'the caller has to know the path is still there');
+});
+
+

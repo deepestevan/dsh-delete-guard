@@ -17,8 +17,18 @@ command line.
   (`SHFileOperationW(FOF_ALLOWUNDO)`), so the item is recoverable from Explorer.
   A recycle is reported only after the bin on that volume gains an `$I` record that was not
   there before the call, for that path, with its paired `$R` item present and of the same kind
-  (file or directory). A path that vanished without one is reported as an erasure, because
-  "the path is gone" is also what a permanent delete looks like.
+  (file or directory). The record can land a moment after the shell returns, so a miss is
+  re-read up to three more times before it is called an erasure. A path that vanished without
+  one is reported as an erasure, because "the path is gone" is also what a permanent delete
+  looks like.
+- Volumes whose bin cannot take the item: **refused before the shell is called**. A full bin is
+  the dangerous one — `FOF_NOCONFIRMATION` answers Windows' own "delete permanently?" prompt,
+  so past the volume's `MaxCapacity` every recycle is an erase that returns 0. The same is true
+  of a volume whose `NukeOnDelete` setting says not to keep anything. Both are read from
+  `HKCU\…\Explorer\BitBucket\Volume\{GUID}` and compared with the bin's current usage first; a
+  limit that cannot be read draws no conclusion, and the post-call proof still tells the truth.
+  What this does not cover: a single item larger than the space left in the bin, which the shell
+  may still erase.
 - Volumes whose file system has no bin at all (exFAT/FAT32), UNC shares, and **mapped
   network drives**: refused before the shell is called, because `SHFileOperationW` erases
   there and still reports success. A mapped drive is judged by `DriveType`, not by whether
@@ -39,8 +49,10 @@ command line.
   `cmd.exe`, and every spelling of emptying the Recycle Bin.
 - **Content destroyed without a delete verb**: a command that reads a file and
   overwrites that same file (`Get-Content f … | Set-Content f`, `sed -i f`,
-  `cat f > f`), a command that slices with an unchecked `$null`-able endpoint
-  and then writes the result, and a command that provably leaves a file **empty**
+  `cat f > f`), a command whose slice endpoint is an offset over a value nothing
+  proved non-null (`$idx ± n`) and whose result reaches a file write — the same
+  statement, the same pipeline, or a variable the slice was assigned to — and a
+  command that provably leaves a file **empty**
   (`Clear-Content`, `Set-Content f ''`, `truncate -s 0 f`, a bare `>`, `cat /dev/null > f`,
   `printf '' > f`, `echo -n > f`, `type nul > f`). All are
   refused, and the refusal names the copy-then-verify recipe that makes the write
