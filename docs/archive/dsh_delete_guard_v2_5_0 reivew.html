@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>dsh-delete-guard v2.5.0 复审报告</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Utilitarian · v2.5.0 delta review · answer-first hero · resolved vs residual friction → new architecture mechanics → edge cases → next steps · Inter + Noto Sans SC + JetBrains Mono · cool slate #F8FAFC / #FFFFFF + emerald #047857 / #065F46 + amber #B45309 / #78350F · 0px radius · inline metric strip · open tables · SVG delta chart */
+:root {
+  --paper: #FFFFFF;
+  --band: #F1F5F9;
+  --ink: #0F172A;
+  --ink2: #1E293B;
+  --mute: #475569;
+  --hair: #CBD5E1;
+  --accent: #047857;
+  --accent-text: #065F46;
+  --accent-2: #B45309;
+  --accent-2-text: #78350F;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.68;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  padding: 68px clamp(24px, 10.4vw, 112px) 92px;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.page {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+.col-full {
+  grid-column: 1 / -1;
+}
+
+.col-main {
+  grid-column: 1 / 10;
+}
+
+.measure {
+  max-width: 68ch;
+}
+
+@media (max-width: 900px) {
+  .col-main, .split-left, .split-right {
+    grid-column: 1 / -1 !important;
+  }
+}
+
+/* Hero */
+.hero {
+  grid-column: 1 / -1;
+  padding-bottom: 40px;
+  border-bottom: 2px solid var(--ink);
+}
+
+h1 {
+  margin: 0 0 18px;
+  font-size: clamp(32px, 4.2vw, 46px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  text-wrap: balance;
+  max-width: 24ch;
+}
+
+.deck {
+  margin: 0 0 32px;
+  font-size: 18px;
+  line-height: 1.58;
+  color: var(--ink2);
+  max-width: 66ch;
+}
+
+.verdict-lead {
+  margin: 0 0 36px;
+  padding-left: 20px;
+  border-left: 3px solid var(--accent);
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--ink);
+  max-width: 66ch;
+}
+
+.metric-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--hair);
+}
+
+@media (max-width: 720px) {
+  .metric-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.metric-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 32px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.metric-desc {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+
+/* Sections */
+.sec {
+  grid-column: 1 / -1;
+  margin-top: 64px;
+}
+
+.sec-split {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+  row-gap: 20px;
+  padding-top: 28px;
+  border-top: 1px solid var(--hair);
+}
+
+.split-left {
+  grid-column: 1 / 5;
+}
+
+.split-right {
+  grid-column: 5 / 13;
+}
+
+h2 {
+  margin: 0 0 18px;
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+p {
+  margin: 0 0 16px;
+  color: var(--ink2);
+}
+
+code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.875em;
+  color: var(--accent-text);
+  background: #ECFDF5;
+  padding: 1px 5px;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: var(--ink);
+}
+
+/* Lists */
+ul, ol {
+  margin: 0 0 18px;
+  padding-left: 22px;
+  color: var(--ink2);
+}
+
+li {
+  margin-bottom: 10px;
+}
+
+li strong {
+  color: var(--ink);
+}
+
+/* Figures & Charts */
+figure {
+  margin: 32px 0 12px;
+  padding: 0;
+}
+
+.fig-title {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+
+svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* Tables */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 24px 0 12px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+th {
+  font-family: 'JetBrains Mono', 'Noto Sans SC', monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 10px 14px 10px 0;
+  border-bottom: 2px solid var(--ink);
+  white-space: nowrap;
+}
+
+td {
+  padding: 14px 14px 14px 0;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+  color: var(--ink2);
+}
+
+td:first-child {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ok-cell {
+  font-family: 'JetBrains Mono', monospace;
+  white-space: nowrap;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.warn-cell {
+  font-family: 'JetBrains Mono', monospace;
+  white-space: nowrap;
+  color: var(--accent-2-text);
+  font-weight: 600;
+}
+
+/* Full-bleed band (max 1) */
+.band {
+  grid-column: 1 / -1;
+  margin: 64px calc(-1 * clamp(24px, 10.4vw, 112px)) 0;
+  padding: 48px clamp(24px, 10.4vw, 112px);
+  background: var(--band);
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+.band-inner {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: 24px;
+}
+
+.pull-quote {
+  margin: 0;
+  padding-left: 20px;
+  border-left: 3px solid var(--accent);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.48;
+  color: var(--ink);
+  max-width: 48ch;
+}
+
+/* Sources */
+.sources-list {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--mute);
+  padding-left: 20px;
+}
+
+.sources-list li {
+  margin-bottom: 6px;
+}
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header class="hero">
+    <h1>v2.5.0 精准拆除了整行误杀，但部分覆写与临时目录规则仍偏保守</h1>
+    <p class="deck">
+      基于 <a href="https://github.com/deepestevan/dsh-delete-guard/commit/3c5db92c53d41969cce4d0170c5d012d15c37f76" target="_blank" rel="noopener noreferrer">v2.5.0 (3c5db92)</a> 与 2.4.5 变更的独立复审。对比 v2.4.4 审查中指出的六大摩擦热点与安全盲区，评估本次作用域收窄的实际成效与残余边界。
+    </p>
+    <p class="verdict-lead">
+      <strong>复审结论：</strong>这是一次方向非常正确的迭代。作者没有靠放水或削弱回收站底线来降误报，而是把规则从“整条命令全文扫描”收窄到“具体删除语句、同循环体与非数据区”。先前指出的多处高摩擦点（<code>.py/.js</code> 测试脚本写入、<code>-WhatIf</code> 冲突、循环后写读校验、以及 <code>git clean</code> 盲区）均已解决；当前剩余的主要摩擦集中在 <code>sed -i</code> 编码强约束、新建文件 <code>slice-risk</code> 与 Git Bash <code>/tmp</code> 路径限制。
+    </p>
+    <div class="metric-strip">
+      <div class="metric-item">
+        <span class="metric-num">70 → 44</span>
+        <span class="metric-desc">6,000 条样本命令中的拒绝数下降 37%（21 条释放、5 条改写原因），零新增误杀</span>
+      </div>
+      <div class="metric-item">
+        <span class="metric-num">235 项</span>
+        <span class="metric-desc">单元测试覆盖扩充至 235 项，重点补齐 here-doc、变量赋值与循环体边界</span>
+      </div>
+      <div class="metric-item">
+        <span class="metric-num">4 / 6</span>
+        <span class="metric-desc">v2.4.4 审查中提出的 6 项核心痛点与盲区已有 4 项在 2.4.5–2.5.0 中落地修复</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="sec col-full">
+    <h2>从 v2.4.4 到 v2.5.0：核心痛点与安全盲区的消解进度</h2>
+    <p class="measure">
+      <a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">CHANGELOG.md</a> 用一句话精准概括了 2.5.0 的设计哲学：“决定规则在哪里生效，而非改变禁止的内容”。以下对照 v2.4.4 审查中指出的核心问题，逐项核验 2.5.0 的实际落地状态。
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>审查议题</th>
+            <th>v2.5.0 状态</th>
+            <th>源码级实现变化</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>编写含清理逻辑的 <code>.py/.js/.ts</code> 脚本被拒</td>
+            <td class="ok-cell">已修复</td>
+            <td><code>guard.js</code> 将写入检查收窄为 <code>SHELL_SCRIPT_EXTENSIONS</code>（<code>.ps1/.psm1/.bat/.cmd/.sh/.bash/.zsh</code>），不再拦截通用语言源码中的 <code>fs.rmSync</code> / <code>os.remove</code>。</td>
+          </tr>
+          <tr>
+            <td><code>git clean -fdx</code> 等高频工作区擦除盲区</td>
+            <td class="ok-cell">已补齐并防误杀</td>
+            <td>引入 <code>gitDestroysWorktree</code> 拦截危险 git 清理，且 2.5.0 专门在匹配 <code>GIT_ARGS</code> 前截断 here-doc 主体，防止 <code>git commit -F - &lt;&lt;'MSG'</code> 文本误触。</td>
+          </tr>
+          <tr>
+            <td><code>-WhatIf</code> 与复合命令逻辑打架</td>
+            <td class="ok-cell">已修复</td>
+            <td><code>index.js</code> 改为逐句检查 <code>deletes</code>：纯 <code>-WhatIf</code> 预览直接 <code>next()</code> 放行；混合预览与真实删除时明确点名各自语句并拒绝。</td>
+          </tr>
+          <tr>
+            <td>前置日志 <code>$(...)</code> 与循环后写读校验误杀</td>
+            <td class="ok-cell">已修复</td>
+            <td><code>$(...)</code> 与反引号限定 <code>scope: 'delete'</code> 仅查删除语句；<code>rewrite-guard.js</code> 引入 <code>loopBodies</code>，仅当读写位于同一循环体内部时禁用 <code>firstRead &gt; lastWrite</code> 豁免。</td>
+          </tr>
+          <tr>
+            <td><code>sed -i</code> 无编码参数 &amp; 新建文件 <code>slice-risk</code></td>
+            <td class="warn-cell">部分缓解</td>
+            <td><code>2&gt;$null</code> / <code>nul</code> / <code>/dev/null</code> 不再计为写文件，且 <code>blockTruncatingWrites</code> 已拆分为 <code>blockInPlaceRewrite</code> 与 <code>blockUncheckedSliceWrite</code>；但 <code>sed -i</code> 仍要求固定编码，<code>slice-risk</code> 仍不区分目标是否已存在。</td>
+          </tr>
+          <tr>
+            <td>Git Bash <code>/tmp/...</code> 与浅层通配符 <code>C:\tmp\*</code></td>
+            <td class="warn-cell">未放宽</td>
+            <td><code>translatePosixPath</code> 仍直接拒绝 <code>/tmp/</code> 与 <code>~</code>；<code>-Recurse C:\tmp\*</code> 仍作为 <code>opaque</code> 直接拒绝。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <figure>
+      <div class="fig-title">6,000 条样本命令中 2.5.0 将拒绝率降低 37%，且未引入任何新误杀</div>
+      <svg viewBox="0 0 700 230" width="100%" aria-label="v2.4.x 与 v2.5.0 在 6000 条样本命令上的拦截对比">
+        <line x1="160" y1="28" x2="160" y2="178" stroke="#CBD5E1" stroke-width="1"/>
+        <line x1="330" y1="28" x2="330" y2="178" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="500" y1="28" x2="500" y2="178" stroke="#E2E8F0" stroke-width="1"/>
+
+        <text x="150" y="68" text-anchor="end" font-size="14" font-weight="600" fill="#0F172A">v2.5.0 之前</text>
+        <rect x="160" y="46" width="420" height="30" fill="#94A3B8"/>
+        <text x="590" y="66" font-size="14" font-weight="600" fill="#0F172A">70 条拒绝（1.17%）</text>
+
+        <text x="150" y="138" text-anchor="end" font-size="14" font-weight="600" fill="#065F46">v2.5.0 发布后</text>
+        <rect x="160" y="116" width="264" height="30" fill="#047857"/>
+        <text x="434" y="136" font-size="14" font-weight="600" fill="#065F46">44 条拒绝（0.73%，21 条释放 / 5 条改写原因）</text>
+
+        <text x="160" y="206" font-size="12" fill="#475569">数据来源：dsh-delete-guard CHANGELOG.md（v2.5.0，6,000 条实测样本命令对照）。</text>
+      </svg>
+      <figcaption>来源：dsh-delete-guard CHANGELOG.md 2.5.0 发布记录。</figcaption>
+    </figure>
+  </section>
+
+  <aside class="band">
+    <div class="band-inner">
+      <div class="col-main">
+        <p class="pull-quote">
+          “用 <code>maskHereDocs</code> 保留换行以对齐字符索引、同时放过解释器管道——这种细节处理已经接近轻量级静态分析器的水准，而不是简单的正则黑名单。”
+        </p>
+      </div>
+    </div>
+  </aside>
+
+  <section class="sec sec-split">
+    <div class="split-left">
+      <h2>2.5.0 新引入机制的工程亮点与细微边界</h2>
+    </div>
+    <div class="split-right">
+      <p class="measure">
+        这次提交在 <a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/lib/shell-text.js" target="_blank" rel="noopener noreferrer">lib/shell-text.js</a> 和 <a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/lib/guard.js" target="_blank" rel="noopener noreferrer">lib/guard.js</a> 中引入了三项关键基础设施：<code>maskHereDocs</code>、<code>splitStatementsDetailed</code>（大括号深度追踪）以及字面量变量/<code>foreach</code> 数组展开。整体设计克制且自洽，但静态近似分析仍有几个值得留意的边缘情况：
+      </p>
+      <ul>
+        <li><strong>条件分支内的变量赋值近似</strong>：<code>literalAt(literals, name, index)</code> 依赖语句线性索引查找前置字面量赋值。如果脚本中存在 <code>if ($cond) { $p = 'C:\Windows\foo' } else { $p = 'a.txt' }; Remove-Item $p</code>，线性取最近赋值可能只看到其中一个分支，从而产生误放行或误拦截。</li>
+        <li><strong>Here-doc 分隔符正则范围</strong>：<code>maskHereDocs</code> 使用 <code>/<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/g</code>，能够覆盖绝大多数 <code>EOF</code>/<code>MSG</code> 写法并保护 <code>python</code>/<code>node</code>/<code>bash</code> 解释器载荷；但若遇到带连字符的分隔符（如 <code>&lt;&lt;'END-OF-TEXT'</code>），当前正则不会将其识别为 here-doc。</li>
+        <li><strong><code>cordis.patch.yml</code> 配置可发现性滞后</strong>：<code>lib/index.js</code> 已拆分出 <code>blockInPlaceRewrite</code> 和 <code>blockUncheckedSliceWrite</code> 两个独立开关，但根目录的 <a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/cordis.patch.yml" target="_blank" rel="noopener noreferrer">cordis.patch.yml</a> 仍只列出了旧的 <code>blockTruncatingWrites</code>，用户不看源码或更新日志很难知道可以单独关闭切片检查。</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sec col-main">
+    <h2>后续演进建议：仅剩三处低成本高收益的收尾调整</h2>
+    <p class="measure">
+      经过 2.5.0 的作用域重构后，插件已经不存在系统性的“过度拦截”危机，剩下的都是局部体验打磨：
+    </p>
+    <ul>
+      <li><strong>同步更新 <code>cordis.patch.yml</code> 注释配置</strong>：将 <code>blockInPlaceRewrite</code> 与 <code>blockUncheckedSliceWrite</code> 显式补入默认补丁模板或注释说明中，方便觉得 <code>slice-risk</code> 偏严的用户一键独立关闭。</li>
+      <li><strong>放宽 <code>sed -i</code> 与新建文件切片</strong>：在 <a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/lib/rewrite-guard.js" target="_blank" rel="noopener noreferrer">lib/rewrite-guard.js</a> 中，对仅含替换命令（<code>s/.../.../</code>）的 <code>sed -i</code> 取消强制 <code>hasPinnedEncoding</code>；对 <code>uncheckedSlice</code> 仅在写入目标同时被读取（或已存在）时触发。</li>
+      <li><strong>支持 Git Bash <code>/tmp/</code> 路径映射</strong>：在 <code>translatePosixPath</code> 中将 <code>/tmp/...</code> 映射至宿主的 <code>$env:TEMP</code> 对应路径（而非直接拒绝），让 Agent 在 Git Bash 下做临时文件实验与清理也能顺畅走通 <code>file_trash</code>。</li>
+    </ul>
+  </section>
+
+  <section class="sec col-main">
+    <h2>Sources</h2>
+    <ol class="sources-list">
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/commit/3c5db92c53d41969cce4d0170c5d012d15c37f76" target="_blank" rel="noopener noreferrer">Commit 3c5db92 — dsh-delete-guard 2.5.0 release diff</a></li>
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">CHANGELOG.md — 2.5.0 Release Notes &amp; 6,000-command benchmark</a></li>
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/lib/index.js" target="_blank" rel="noopener noreferrer">lib/index.js — Statement-level -WhatIf &amp; split rewrite config flags</a></li>
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/lib/guard.js" target="_blank" rel="noopener noreferrer">lib/guard.js — Scoped opaque constructs, foreach/literal resolution &amp; git worktree guard</a></li>
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/lib/rewrite-guard.js" target="_blank" rel="noopener noreferrer">lib/rewrite-guard.js — Scoped loopBodies &amp; null-device filtering</a></li>
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/lib/shell-text.js" target="_blank" rel="noopener noreferrer">lib/shell-text.js — maskHereDocs &amp; splitStatementsDetailed</a></li>
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md — Updated script-write threat boundary</a></li>
+      <li><a href="https://github.com/deepestevan/dsh-delete-guard/blob/main/cordis.patch.yml" target="_blank" rel="noopener noreferrer">cordis.patch.yml — Default plugin configuration patch</a></li>
+    </ol>
+  </section>
+
+</main>
+</body>
+</html>

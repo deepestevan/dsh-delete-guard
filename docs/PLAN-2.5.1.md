@@ -1,6 +1,6 @@
 # 2.5.1 计划（2026-11-28）
 
-**来源**：`docs/GPT 2.5.0 review.txt`、`docs/dsh_delete_guard_v2_5_0 reivew.html`。两份都按提示读作
+**来源**：`docs/archive/GPT 2.5.0 review.txt`、`docs/archive/dsh_delete_guard_v2_5_0 reivew.html`。两份都按提示读作
 警醒，不当权威——每一条都在 2.5.0 的工作树上重测过，结论见下表。真问题集中在三处，其中两处是
 我在 2.4.5/2.5.0 引入的**新误拦**，优先级高于任何放宽。
 
