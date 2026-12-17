@@ -3,6 +3,40 @@
 All notable changes to this plugin, newest first. A version's date is the day its package was
 packed, local time (UTC+8).
 
+## [2.5.3] — 2026-12-18
+
+**Two refusals that fired on a read-only command.** Both came from judging text where the
+meaning depended on position, and neither involved a delete of any kind.
+
+### A regex alternation was read as a piped delete
+
+`ri` is an alias of `Remove-Item`, and `|` was matched as a pipe anywhere in the line. A
+directory scan whose pattern happened to contain `(he|yak|…|re|ri|le)` was therefore refused
+with "piped delete: the target set cannot be proven safe" — a reason about a target set that
+did not exist. A pipe has whitespace on at least one side; an alternation has a word
+character on both.
+
+| Shape | Was | Now |
+| --- | --- | --- |
+| `python -c "re.compile(r'(he\|re\|ri\|le)')"` | refused as a piped delete | allowed |
+| `Get-ChildItem \| ri`, `ls \|rm`, `ls\| rm` | refused | refused, unchanged |
+| `ls\|rm` (no space anywhere) | refused | allowed — this rule no longer reads it as a pipe; the statement parser still sees the delete |
+
+### A bare alias on its own line deletes nothing
+
+`ri` with no argument reports a missing parameter. When a `\"` inside a program body ends a
+quoted run early, one of these two-letter words can arrive as a statement of its own and be
+refused for "having no explicit operands" — true, and harmless.
+
+### Tests on DSH 0.3.0-rc.3
+
+DSH 0.3.0-rc.3 no longer ships `dsh-tools/lib/types/json-schema.js`, and the two layers that
+validate the plugin's schemas with the host's own functions imported that path. They now read
+`validateJsonSchemaValue` from the package entry `dsh-tools/lib/index.js`, where it is still
+exported. `lib/` never imported that file and is unchanged.
+
+Tests 257 → 259.
+
 ## [2.5.2] — 2026-12-05
 
 **Two refusals that paired the wrong evidence, and three gaps in what a recycle can promise.**

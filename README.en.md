@@ -204,14 +204,14 @@ Covered shell tools: `pwsh`, `powershell`, `cmd`, `bash`, `sh`, `zsh`, `shell`,
 node test/run-all.mjs
 ```
 
-257 cases across fifteen layers: command classification (57), overwrite guard (47),
+259 cases across fifteen layers: command classification (57), overwrite guard (47),
 rule holes (12), share staging (8), `file_trash` operand guard (20), host schema +
 hook wiring (14), host schema acceptance (5), live end-to-end against the real
 Recycle Bin (15, including a real `\\localhost\C$` path), failure diagnosis (9),
 recycle proof (11, against a hand-written fake bin and a stubbed quota: a record that was
 already there, a record with no item, and a bin at its limit are all refused), cross-shell judgement (14),
 pre-filter consistency (5),
-escape shapes (32), argument shapes (8).
+escape shapes (34), argument shapes (8).
 `test/` is not shipped in the tarball, so it
 must be green before packing; two layers load the host's own validators and report
 **skipped** (not failed) where no DSH install exists. The overwrite-guard layer pins both

@@ -332,6 +332,45 @@ test('a bare iex takes its text from the pipe, which cannot be read', () => {
   assert.equal(verdict('Invoke-Expression "Write-Output \'hi\'"'), 'allow');
 });
 
+test('a pipe into a delete is caught; a regex alternation is not a pipe', () => {
+  // `|` in `(he|yak|…|re|ri|le)` is Python/pwsh alternation, and `ri` is an alias of
+  // `Remove-Item` — so a read-only scan whose pattern contained that branch was refused as a
+  // piped delete, with a reason about target sets that did not apply. Measured 2026-11-30.
+  const B = String.fromCharCode(92);
+  const Q = String.fromCharCode(39);
+  const D = String.fromCharCode(34);
+  for (const command of [
+    `python -c ${D}import re; p=re.compile(r${Q}(he|re|ri|le)${B}b${Q})${D}`,
+    `python -c ${D}p=re.compile(r${Q}(rm|del)${Q})${D}`,
+    `Get-Content f | Select-String -Pattern ${Q}(ri|rm)${Q}`,
+    `node -e ${D}const r=/(del|rm)/; console.log(r)${D}`,
+  ]) {
+    assert.equal(verdict(command), 'allow', `an alternation was read as a pipe: ${command}`);
+  }
+  // The mirror: a real pipe into a delete still refuses, with or without spaces around it.
+  for (const command of [
+    'Get-ChildItem C:\\tmp | Remove-Item',
+    'Get-ChildItem | ri',
+    'ls | rm -rf /tmp/x',
+    'ls |rm',
+    'ls| rm',
+  ]) {
+    assert.equal(verdict(command), 'deny/opaque', `a piped delete was allowed: ${command}`);
+  }
+});
+
+test('a bare delete alias on its own deletes nothing', () => {
+  // `ri` with no argument reports a missing parameter. These two-letter words are what a
+  // regex alternation most easily produces, and a `\"` inside a program body can end a quoted
+  // run early and leave one as a statement of its own.
+  for (const command of ['ri', 'rm', 'del']) {
+    assert.equal(verdict(command), 'allow', `a bare alias was refused: ${command}`);
+  }
+  // A delete that names a target is untouched.
+  assert.equal(verdict('ri a.txt'), 'rewrite/delete');
+  assert.equal(verdict('Remove-Item a.txt'), 'rewrite/delete');
+});
+
 test('a shell command line is read through, not stopped at its head', () => {
   // A shell runs the program named in its arguments, and a shell can be started by another
   // launcher. Reading only the head of the statement missed four shapes, all measured

@@ -24,7 +24,11 @@ const hostTools = await importHost('dsh-tools/lib/index.js');
 // the `defineTool` authoring DSL, so the checks below use the JSON-Schema-side
 // entry points: `assertSupportedJsonSchema` (what `register` calls on every
 // schema) and `validateJsonSchemaValue` (what `defineTool` binds for arguments).
-const { validateJsonSchemaValue } = await importHost('dsh-tools/lib/types/json-schema.js');
+//
+// Both come from the package entry. 0.3.0-rc.3 deleted `lib/types/json-schema.js`
+// (only `.d.ts` and `.js.map` remain) and the functions are exported from
+// `lib/index.js` only.
+const { validateJsonSchemaValue } = hostTools;
 
 const { apply } = await import('../lib/index.js');
 

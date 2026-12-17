@@ -18,9 +18,11 @@ const DSH_MODULES = findDshModules();
 const skip = DSH_MODULES === undefined ? DSH_SKIP_REASON : false;
 
 // Only the schema cases need the host package; the hook cases do not.
+// Import from the package entry: 0.3.0-rc.3 removed `lib/types/json-schema.js` and the
+// validators are now only reachable through `dsh-tools/lib/index.js`.
 const { validateJsonSchemaValue } = DSH_MODULES === undefined
   ? { validateJsonSchemaValue: () => [] }
-  : await import(pathToFileURL(`${DSH_MODULES}/dsh-tools/lib/types/json-schema.js`).href);
+  : await import(pathToFileURL(`${DSH_MODULES}/dsh-tools/lib/index.js`).href);
 
 /**
  * Build a minimal ctx that records registrations.
